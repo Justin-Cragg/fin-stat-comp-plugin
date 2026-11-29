@@ -25,7 +25,9 @@ The code sits in five layers. A module only uses modules in the layers below it,
 | Statement making | `build.py` | 796 | The calculation heart. Builds the adjusted TB, maps it to statement lines, builds totals, equity, notes, reconciliations and cash flow, records the trace links and runs the number checks. |
 | | `render.py` | 380 | Turns the built figures into the statements document (HTML) from the template, then re-checks casting on the rounded, displayed numbers. |
 | | `proof.py` | 144 | Scripted proofing of the rendered document: NZ spelling, leftover placeholders and dates, working labels and so on. |
-| | `review.py` | 271 | Builds the interactive review page, with every number clickable down to its source. |
+| | `review.py` | 370 | Builds the one review page (`review.html` at the engagement root) from the records and each version's frozen statements: every number clickable down to its source, panels narrowed to the selected figure or note (`scope_index`), note tie-outs (`note_ties`), comparison with every earlier version. The page itself is `review_page/` (HTML, CSS, JS), inlined at build time. |
+| | `textdiff.py` | 345 | Cuts the rendered statements into wording blocks and compares two versions: wording added, removed or changed (word by word), notes added, removed or renumbered, statement lines and note references. |
+| | `points.py` | 300 | The review points register: import from the page's export, respond, clear, withdraw, the section a point belongs to, and the `review.points` check. |
 | | `versions.py` | 335 | Freezes each run, checks frozen runs haven't been touched, writes change reports between runs, and fingerprints sections for sign-off. |
 | Registers | `intake.py` | 704 | Logs documents: stores the original, reads TBs and schedules into lines, versions and diffs them. |
 | | `journals.py` | 358 | The adjustments register: propose, approve (with the materiality and two-person rules), reject, roll forward, client report. |
@@ -120,11 +122,13 @@ Each row is a command you (or a skill) type as `COMP <command> "<folder>"`. The 
 | `journal report` | `journals.client_report` | `04_outputs/client_journals*`, marks journals `reported` | adjustments-register |
 | `requests build / outstanding / mark` | `requests_.build_requests`, `match_received`, `outstanding`, `mark` | `requests` | client-request-list |
 | `run --pro-forma` | `build.build(include_proposed=True)` only | nothing | compilation-run |
-| `run` | see section 6: `versions.next_run_name`, `build.build`, `render.render`, `proof.proof`, `versions.snapshot`, `versions.change_report`, `review.build_page` and more | `figures`, `links`, `checks`, `reconciliations`, `signoffs`, `03_versions/v#`, `04_outputs/v#/*` | compilation-run (and everything after it) |
+| `run` | see section 6: `versions.next_run_name`, `build.build`, `render.render`, `proof.proof`, `points.points_check`, `versions.snapshot`, `versions.change_report`, `review.build_root_page` and more | `figures`, `links`, `checks`, `reconciliations`, `signoffs`, `03_versions/v#` (with `doc.html`), `04_outputs/v#/*`, `review.html` | compilation-run (and everything after it) |
+| `review` | `review.build_root_page` | `review.html` | compilation-run, review-points |
+| `points` | `points.import_file`, `respond`, `close`, `live`; `review.build_root_page` | `review_points`, `review_point_replies`, `review.html` | review-points (clear and withdraw: person only) |
 | `explain` | `build.is_hard`, `build.base_detail`, `store.is_person` | `explanations` | tie-out, schedule-reconciliation (person only) |
-| `signoff` | `versions.section_fingerprints`, `section_extras`, `store.is_person` | `signoffs` | compilation-run (person only) |
+| `signoff` | `versions.section_fingerprints`, `section_extras`, `store.is_person`, `points.live` (refuses while a point in the section is open) | `signoffs` | compilation-run (person only) |
 | `status` | `intake.current_docs`, `build.tb_conflicts`, `journals.pending`, `requests_.outstanding`, `versions.verify_versions` | nothing | compilation-run |
-| `compare` | `versions.change_report` | `04_outputs/change_report_*` | change-impact |
+| `compare` | `versions.change_report` (`compare_versions`: `compute_changes`, `textdiff.compare`, `check_changes`) | `04_outputs/change_report_*` | change-impact |
 
 The primary-statements, cash-flow, notes, tie-out and proofing skills mostly don't have commands of their own. They work on what `run` produces (the checks, the review page, `proof_text.txt`) and fix things at the source: a mapping, a journal, a new document version, a template line, or wording in `05_template`.
 
@@ -180,7 +184,7 @@ sequenceDiagram
     CLI->>V: snapshot(eng, run) freezes 02_records into 03_versions/v#
     CLI->>V: change_report(previous run, this run)
     CLI->>RV: build_page(eng, run, result, html, checks, changes)
-    Note over CLI: write 04_outputs/v#/statements.html, proof_text.txt, review.html
+    Note over CLI: write 04_outputs/v#/statements.html, proof_text.txt; rebuild review.html at the root
     CLI->>ST: log(who, "run", ...)
 ```
 
@@ -195,7 +199,7 @@ In plain terms:
 7. **Clear sign-offs** where anything in that statement or note changed. Each sign-off stores a fingerprint of its section's numbers and wording, and the run compares fingerprints.
 8. **Freeze** the registers into `03_versions/v#`, with a SHA-256 of every file in `manifest.json` so later tampering shows up in `status`.
 9. **Compare** with the previous run and write the change report.
-10. **Write** the statements, the proofing text and the review page.
+10. **Write** the statements and the proofing text, and rebuild the one review page at the engagement root from the records and every version's frozen statements.
 
 ---
 
@@ -409,7 +413,7 @@ After approval: every run calls `journals.approved`, which leaves out any approv
 
 ### 8.6 Building, rendering and reviewing a draft
 
-Skill: **compilation-run**. This is section 6. After the run, the person opens `04_outputs/v#/review.html`, which shows the statements as they will print. Clicking any number opens its trace (section 7). Side tabs list checks, changes since the last run, journals and documents.
+Skill: **compilation-run**. This is section 6. After the run, the person opens `review.html` at the engagement root, which shows the latest statements as they will print. Clicking any number opens its trace (section 7) and narrows the side tabs (checks, changes, journals, documents, review points) to that number; clicking a note number shows the note's tie-out. "Compare to" picks any earlier version for the Changes tab, which covers figures, wording and notes, and checks. Review points raised on the page are exported to a file and loaded with `points import` (skill: **review-points**).
 
 Sign-off: `signoff <section>` (person only, behind the hook) stores the section's fingerprint from `versions.section_fingerprints`. A later run clears it automatically if any number or wording in that section changed.
 

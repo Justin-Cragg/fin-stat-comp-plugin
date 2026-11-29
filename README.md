@@ -41,6 +41,7 @@ Agent skills for financial statement compilations. They cover:
 | 13 | change-impact | What moved between versions, and why |
 | 14 | compilation-run | Build, check, save a version, produce the review page |
 | 15 | proofing | Spelling, grammar, house style, leftovers, wording against numbers |
+| 16 | review-points | Load the reviewer's points from the review page, answer them, keep sign-off waiting until they're cleared |
 
 ## Install
 
@@ -68,7 +69,7 @@ This runs a full engagement on made-up data. It walks through:
 - a prior year journal the client never posted
 - eliminations, a client late journal and a firm correcting journal
 
-It saves four versions. Open `/tmp/kowhai-demo/Kowhai Joinery Group FY2026/04_outputs/v4/review.html` in a browser.
+It saves four versions. Open `/tmp/kowhai-demo/Kowhai Joinery Group FY2026/review.html` in a browser.
 
 Run the tests with `python3 -m unittest discover -s tests` (end to end, red team regressions and the approval guard).
 
@@ -86,9 +87,19 @@ The skills pick the right steps. Agents propose; people approve journals and sig
 
 ## The approval guard
 
-The plugin ships a Claude Code hook (`hooks/hooks.json`, `hooks/approval_guard.py`). Before Claude runs a command that approves or rejects a journal, signs off a section or explains a check, or edits the engagement records by hand, Claude Code shows a permission prompt with the name the decision will be recorded under. Accept it only if it's your decision, or the named reviewer told you to. In an unattended run there's no one to accept, so the step is refused.
+The plugin ships a Claude Code hook (`hooks/hooks.json`, `hooks/approval_guard.py`). Before Claude runs a command that approves or rejects a journal, signs off a section, explains a check, loads, clears or withdraws review points, or edits the engagement records by hand, Claude Code shows a permission prompt with the name the decision will be recorded under. Accept it only if it's your decision, or the named reviewer told you to. In an unattended run there's no one to accept, so the step is refused.
 
 Why: the engine can't tell who runs it, so without the guard an agent, or text hidden in a client document, could record "Sam Reviewer" approving a journal. The guard runs outside the model, so the model can't talk its way past it. It guards Claude's tools only; someone with their own terminal can still run the engine directly. Don't run the plugin with permission prompts switched off (bypass mode), as that has not been tested with the guard.
+
+## What's new in 0.4.0
+
+From reviewing the 0.3.4 E04 (Whitcombe Property) review page.
+
+- **One review page.** `review.html` sits at the engagement root and is rebuilt by every run (and by the new `review` command). Runs no longer write `04_outputs/v<n>/review.html`; each version folder keeps its statements and proofing text, and each frozen version in `03_versions` now holds its rendered statements (`doc.html`).
+- **Panels follow the selection.** Clicking a number narrows the Checks, Changes, Journals, Documents and Points tabs to that number: what it is made of, its note, the journals that post to it (approved or still proposed) and the documents behind it. With nothing selected they show the whole engagement. Checks carry typed references (`refs` in `checks.csv`) so each one knows the figures, notes, journals and documents it is about.
+- **Note references tie through.** Clicking a note number on a statement opens the note's tie-out: each statement line that refers to the note against the note figure it should agree to, with the check behind it. A line that refers to a note outside the note's own statement lines must agree to a figure in it (new check `ref.<line>.ties`; set `note_fig` on a template line to name the figure). The PPE note now shows the movement in carrying amount (opening, additions less disposals, depreciation, closing; `movement_cols` in the catalogue), so depreciation ties to note 7. Additions less disposals is derived from the register's closing NBV, so it is pending (`note.ppe.movement.additions`) until agreed to the register when it isn't nil.
+- **Compare with any version, wording included.** "Compare to" picks any earlier version. The Changes tab and the change report now list wording and notes that changed (reworded paragraphs and labels with the words added and removed, notes added, removed or renumbered, statement lines added or removed, note references changed), checks whose status changed, and prior year comparatives that changed, as well as figures. Numbers in wording are compared as figures, so a moved number isn't also a wording change. Older versions are compared from their `statements.html`.
+- **Review points.** The reviewer raises a point on any number, note, paragraph, check, journal or document on the page, replies and clears there, and exports the lot to a file. `points import` loads it into `review_points.csv` and `review_point_replies.csv`; `points respond --ref` answers a point; only a named person can clear or withdraw one. A statement or note can't be signed off while a point in it is open, and runs carry a `review.points` check. New skill: review-points.
 
 ## What's new in 0.3.5
 - Income tax: `imputation` rows (non-refundable credits) reduce the expense; `credit_account` raises the journal moving RWT and tax credits to the income tax account.

@@ -21,22 +21,27 @@ Each run is a new numbered version (`v1`, `v2`, ...) that is never overwritten. 
 - To see what the figures will be once they're approved, use `COMP run "<folder>" --pro-forma` (or `COMP tb "<folder>" --include-proposed`). It saves nothing and makes no version, so use it as often as you like instead of a draft run.
 
 ## Run
-`COMP --who "<who>" run "<folder>" --label "<short label>"`, e.g. `--label "late journal"`. Use `--start <figure id>` to choose which number the review page opens on.
+`COMP --who "<who>" run "<folder>" --label "<short label>"`, e.g. `--label "late journal"`. The review page opens on the whole engagement; use `--start <figure id>` to open it on one number.
 
 It writes:
-- `03_versions/v<n>_<label>_<date>/`: the frozen records.
+- `03_versions/v<n>_<label>_<date>/`: the frozen records and the rendered statements (`doc.html`).
 - `04_outputs/v<n>/statements.html`: the statements as they will print. Convert to PDF or Word with the pdf or docx skill when the person asks.
-- `04_outputs/v<n>/review.html`: the review page.
-- `04_outputs/change_report_v<n-1>_to_v<n>.md` from the second run on.
+- `review.html` at the engagement root: the one review page, rebuilt on every run. There is no review page per version.
+- `04_outputs/change_report_v<n-1>_to_v<n>.md` from the second run on: figures, wording and notes, and checks that changed.
+
+## The review page
+- Clicking a number shows its trace and narrows the Checks, Changes, Journals, Documents and Points tabs to that number (what it is made of, its note, its journals and documents). Clicking a note number in the statements shows how the statement lines tie to the note. Escape or "Show whole engagement" goes back to the whole engagement.
+- "Compare to" picks any earlier version. Changes then shows the figures that moved, wording and notes that changed (added, removed, renumbered, reworded), statement lines added or removed, prior year comparatives that changed, checks whose status changed, and new documents and journals.
+- The reviewer raises review points on any number, note, paragraph, check, journal or document, and exports them to a file. Load the file with the review-points skill. `points import` and `points respond` rebuild the page; `COMP review "<folder>"` rebuilds it at any time without a new version.
 
 ## Publish the review page
-The review page is a single self-contained HTML file. If the Artifact tool is available, publish `04_outputs/v<n>/review.html` as a private artifact and give the person the link, and update the same artifact on later runs so the link stays the same. Otherwise attach the file.
+The review page is a single self-contained HTML file. If the Artifact tool is available, publish `review.html` (engagement root) as a private artifact and give the person the link, and update the same artifact on later runs so the link stays the same. Otherwise attach the file. Review points stay in the reviewer's browser until they export them, so tell the reviewer to export and send you the file.
 
 ## Sign-off
-When a reviewer says they've reviewed a statement or note, record it: `COMP --who "<reviewer>" signoff "<folder>" <section>` (sections: `pl`, `bs`, `eq`, `cf`, `note.<note_id>`). Sign-offs clear automatically on a later run if any number, label or wording in that section changed. Run it only when the reviewer has told you they've reviewed that section.
+When a reviewer says they've reviewed a statement or note, record it: `COMP --who "<reviewer>" signoff "<folder>" <section>` (sections: `pl`, `bs`, `eq`, `cf`, `note.<note_id>`). Sign-offs clear automatically on a later run if any number, label or wording in that section changed. Run it only when the reviewer has told you they've reviewed that section. A section with review points not yet cleared can't be signed off.
 
 ## After each run
 Read `next_steps` in the output and act on them. If a later journal changed profit, `tax.workpaper.<ENT>` fails: run `tax compute --propose` again so the tax journal is amended.
 
 ## Tell the person
-The version number, the check summary (pass, fail, pending, explained), what's failing, what's pending from the client, what moved since the last version, and the review page link.
+The version number, the check summary (pass, fail, pending, explained), what's failing, what's pending from the client, what moved and what wording changed since the last version, open review points, and the review page link.

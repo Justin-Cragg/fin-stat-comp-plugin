@@ -19,10 +19,11 @@ Every run checks the whole set. This skill reads the results and drives them to 
    2. Statements (balance sheet balances, equity ties)
    3. Prior year (opening retained earnings, comparatives)
    4. Reconciliations (schedule to TB)
-   5. Notes (note total to statement line)
+   5. Notes (note total to statement line) and note references (`ref.<line>.ties`: a line that refers to a note outside the note's own statement lines, such as depreciation referring to the PPE note, agrees to a figure in that note)
    6. Cash flow
    7. Casting (totals add from displayed, rounded numbers), references, proofing
-3. For each `fail`: find the cause using the review page trace, fix it at the source (a new document version, a mapping change, a journal), and re-run. Never change a number to make a check pass.
+3. For each `fail`: find the cause using the review page trace, fix it at the source (a new document version, a mapping change, a journal), and re-run. Never change a number to make a check pass. On the review page, clicking a note number shows every statement line that refers to the note against the note figure it should agree to.
+   - `ref.<line>.ties` pending means the line refers to a note that shows nothing for that amount. Show it in the note (for a depreciation line, the PPE note's movement table does this), set `note_fig` on the line in `05_template/structure.json` to the note figure it agrees to, or take the reference off the line. A reviewer can explain it if the reference is only a pointer.
 4. `pending` means something hasn't arrived. Confirm it's on the client request list.
 5. `explained` needs a reviewer's words: `COMP --who "<reviewer>" explain "<folder>" <check_id> "<reason>"`. Run it only after a run, with the reviewer's own words. The explanation is tied to the amounts in that run: if they change, the check fails again and you must go back to the reviewer. Integrity checks (balance sheet balances, mapping, casting, note ties and the others listed in the engine reference) can't be explained; fix the cause.
    - A note line called `Unreconciled difference (...)`, `(TB, schedule pending)` or `Adjustments` is a working label. The `proof.working_labels` check fails while one is in the statements, even if the reconciliation is explained. Fix it at the source (a journal with a note category, or the schedule) before the statements go to the client.

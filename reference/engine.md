@@ -36,7 +36,7 @@ The plugin also works in a chat, where most people will use it. What's different
 - **Where the engine runs.** The plugin's files are in the chat's own sandbox, so run `COMP` there (your normal shell or code tool), not on the person's computer. Check `python3 -c "import openpyxl"` once and `pip install openpyxl` if it's missing.
 - **Where the client files are.** Files the person attaches to the chat are in the upload folder (usually `/mnt/user-data/uploads/`). If they connected a folder on their computer instead, copy each file you need into the sandbox first (one engagement only), then `intake` it from there. `intake` keeps its own copy of the original, so the person's files are never changed.
 - **Where the engagement folder lives.** Make it in the sandbox's outputs folder (usually `/mnt/user-data/outputs/<Client> FY<year>/`) so the person can download it. A chat sandbox can be reset between sessions, so at the end of each working session zip the engagement folder into outputs (and copy it to the person's connected folder if they gave you one), and tell them. At the start of a later session, unzip it back before anything else, then `COMP status`.
-- **What to hand over.** `04_outputs/v#/statements.html` (the draft), `review.html` (the clickable review page), the journal report and the query list. Share these files; don't rewrite the statements as your own Word or Excel document. If the person wants Word or PDF, convert the engine's `statements.html` and say it was converted.
+- **What to hand over.** `04_outputs/v#/statements.html` (the draft), `review.html` at the engagement root (the review page), the journal report and the query list. Share these files; don't rewrite the statements as your own Word or Excel document. If the person wants Word or PDF, convert the engine's `statements.html` and say it was converted.
 - **No hook.** Plugin hooks don't run in a chat, so nothing will stop you before an approve, reject, sign-off or explain command. Rule 7 below still applies: only run them when the person has said, in this chat, that they approve, and under their own name.
 - **Only the engagement you were asked about.** If a folder holds several engagements, work on the one named. Don't read other engagements' files, or any file that looks like an answer key, marking guide or expected results; tell the person if you find one.
 
@@ -48,8 +48,9 @@ The plugin also works in a chat, where most people will use it. What's different
 ├── 00_prior_year/      py_figures.csv: last year's signed numbers, by figure id
 ├── 01_received/        client originals, never edited, named D###_<family>_v#_<date>
 ├── 02_records/         the CSV record tables (below)
-├── 03_versions/        v1_<label>_<date>/ ... a frozen copy of 02_records per run
-├── 04_outputs/         v#/review.html, v#/statements.html, change reports, query lists
+├── 03_versions/        v1_<label>_<date>/ ... a frozen copy of 02_records per run, with its statements (doc.html)
+├── 04_outputs/         v#/statements.html, v#/proof_text.txt, change reports, query lists
+├── review.html         the review page for the latest run (rebuilt by run, review and points)
 ├── 05_template/        this engagement's copy of the statement template (client wording lives here)
 └── log.csv             who did what, when
 ```
@@ -67,10 +68,12 @@ The plugin also works in a chat, where most people will use it. What's different
 | reconciliations.csv | schedule vs TB per note and entity, per run |
 | figures.csv | every number in the statements and notes, per run |
 | links.csv | the trace: what each figure is made of (other figures, TB lines, schedule rows, journal lines) |
-| checks.csv | every check result per run: pass, fail, pending, explained |
+| checks.csv | every check result per run: pass, fail, pending, explained; `refs` names the figures, notes, journals and documents it is about |
 | explanations.csv | reviewer explanations that turn a failed check into "explained" |
 | requests.csv | what was asked of the client and whether it has arrived |
 | signoffs.csv | reviewer sign-offs per statement or note, cleared automatically when the numbers change |
+| review_points.csv | the reviewer's points from the review page (`points import`): what they are on, the section, open, responded, cleared or withdrawn |
+| review_point_replies.csv | the thread on each point: the reviewer's replies and the answers (`points respond`) |
 | tax_workpaper.csv | the income tax workpaper rows per entity (rate, accounts, add-backs, deductions, losses, imputation (non-refundable) and RWT (refundable) credits) |
 | fx_rates.csv | translation rates for foreign subsidiaries: closing, average, historical per account, fixed translated amounts |
 
@@ -103,6 +106,9 @@ Explanations (`explain`) are a reviewer's reason for a difference, and they appl
 | Statement line | `pl.*`, `bs.*` from `05_template/structure.json` | `bs.borrowings_c` |
 | Note line | `note.<note_id>.<label>`: the label in lower case, every run of spaces or punctuation as one `_` | "31-60 days" in trade receivables is `note.trade-receivables.31_60_days` |
 | Note total | `note.<note_id>.total` | `note.ppe.total` |
+| Note movement | `note.<note_id>.mv.opening`, `.additions`, `.depreciation`, `.closing` | `note.ppe.mv.depreciation` |
+| Review point | `RP###` | `RP004` |
+| Wording block (review page) | `<section>:<kind>:<n>`, or `<section>:row:<figure>` for a table row | `note-ppe:p:0`, `st-pl:row:pl.depreciation` |
 | Equity, cash flow | `eq.re.opening`, `eq.re.np`, `eq.re.div`, `eq.re.closing`; `cf.op.*`, `cf.inv.*`, `cf.fin.*`, `cf.operating`, `cf.net` | |
 | Check | area prefix plus what it checks | `recon.trade-receivables.ACO`, `tax.workpaper.ACO` |
 
@@ -164,6 +170,9 @@ TB headings: Debit/Credit or a single Balance column, code and name (or "code - 
 | `py.re.opening`, `py.comparatives`, `py.note.*`, `py.cf` | PY figures loaded and opening retained earnings agree to PY closing | `py-load`; propose journals for PY adjustments the client didn't post |
 | `recon.<note>.<ENT>`, `recon.<note>.schedule` | the schedule for that note and entity agrees to the TB within $1 | log the schedule; find the difference, or a reviewer explains it |
 | `note.<note>.ties` | note total = its statement line(s) | usually a mapping with the wrong note line |
+| `ref.<line>.ties` | a line that refers to a note outside the note's own statement lines agrees to a figure in it (its `note_fig`, the note's depreciation movement, or the amount quoted in the note's wording) | show the amount in the note, set `note_fig` on the line, or take the reference off; a reviewer can explain a reference that is only a pointer |
+| `note.<note>.movement.additions` | the movement in carrying amount needs no additions or disposals, or they are agreed to the register | agree the derived additions less disposals to the register, or a reviewer explains it |
+| `review.points` | every review point is cleared (only once a point has been raised) | answer with `points respond`; the reviewer clears |
 | `note.<note>.evidence` | a current document carries the note's schedule type (narrative notes) | intake with `--type evidence --schedule-type <type>`, or `doc-link` an email already logged |
 | `tax.workpaper.<ENT>` | income tax expense = the tax workpaper | `tax compute --propose`, then get the tax journal approved |
 | `cf.built`, `cf.ties` | PY balance sheet loaded; net change in cash (plus the exchange effect) = movement in cash | load PY figures; check cf roles on the template (cash-flow skill) |

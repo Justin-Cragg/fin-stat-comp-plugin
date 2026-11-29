@@ -369,7 +369,7 @@ def build(eng: Engagement, run: str, include_proposed: bool = False) -> dict:
         """
         links.append({"run": run, "figure_id": fid, "child_id": child, "child_kind": kind, "amount": round(amount, 2)})
 
-    def check(cid, area, desc, ok, detail="", fid="", status=None):
+    def check(cid, area, desc, ok, detail="", fid="", status=None, refs=None):
         """Record a check result.
 
         Args:
@@ -380,9 +380,12 @@ def build(eng: Engagement, run: str, include_proposed: bool = False) -> dict:
             detail: Amounts or other detail shown to the reviewer.
             fid: Figure ID the check relates to, if any.
             status: Status to use instead of pass or fail, such as ``"pending"``.
+            refs: What else the check is about, as typed references (``fig:<id>``, ``note:<id>``,
+                ``journal:<id>``, ``doc:<id>``), so the review page lists it under those figures and notes.
         """
         checks.append({"run": run, "check_id": cid, "area": area, "description": desc,
-                       "status": status or ("pass" if ok else "fail"), "detail": detail, "figure_id": fid})
+                       "status": status or ("pass" if ok else "fail"), "detail": detail, "figure_id": fid,
+                       "refs": "|".join(dict.fromkeys(r for r in (refs or []) if r))})
 
     # ---- TB level checks
     for msg in issues:
@@ -404,7 +407,8 @@ def build(eng: Engagement, run: str, include_proposed: bool = False) -> dict:
     pend = J.pending(eng)
     if pend:
         check("journal.pending", "Adjustments", "No journals waiting for approval", False,
-              "; ".join(f"{p['journal_id']} ({p['status']})" for p in pend), status="pending")
+              "; ".join(f"{p['journal_id']} ({p['status']})" for p in pend), status="pending",
+              refs=[f"journal:{p['journal_id']}" for p in pend])
 
     # ---- map leaves to statement lines
     per_line: dict[str, list[dict]] = defaultdict(list)
@@ -436,7 +440,8 @@ def build(eng: Engagement, run: str, include_proposed: bool = False) -> dict:
         sigs[tuple(sorted((l["entity"], l["account"], round(l["amount"], 2)) for l in ls))].append(jid)
     dups = [" and ".join(v) for v in sigs.values() if len(v) > 1]
     check("journal.duplicates", "Adjustments", "No journal is in the register twice", not dups,
-          ("Same lines: " + "; ".join(dups)) if dups else "")
+          ("Same lines: " + "; ".join(dups)) if dups else "",
+          refs=[f"journal:{j}" for v in sigs.values() if len(v) > 1 for j in v])
     twice = []
     for d in [d for d in current_docs(eng) if d["doc_type"] == "tb" and d["version"] != "v1"]:
         prev = f"v{int(d['version'][1:]) - 1}"
@@ -567,7 +572,7 @@ def build(eng: Engagement, run: str, include_proposed: bool = False) -> dict:
                   and not l.get("py_optional")]
     if py:
         check("py.comparatives", "Prior year", "Every statement line with a balance has a comparative",
-              not missing_py, ", ".join(missing_py))
+              not missing_py, ", ".join(missing_py), refs=[f"fig:{x}" for x in missing_py])
     else:
         check("py.comparatives", "Prior year", "Prior year comparatives loaded", False,
               "No PY figures yet. Run the engagement-setup skill on last year's statements.", status="pending")
@@ -691,15 +696,17 @@ def build_notes(eng, run, figures, per_line, by_id, py, fig, link, check, recons
             # narrative-only note (e.g. contingent liabilities): evidence from documents
             ev = [d for d in docs if stype in (d["schedule_type"] or "").split("|")] if stype else []
             check(f"note.{nid}.evidence", "Notes", f"{n['title']}: supporting document held",
-                  bool(ev) or not stype, "" if ev else f"No current document of type {stype}", f"note.{nid}",
-                  status=None if ev or not stype else "pending")
+                  bool(ev) or not stype, "" if ev else f"No current document of type {stype}", "",
+                  status=None if ev or not stype else "pending",
+                  refs=[f"note:{nid}"] + [f"doc:{d['doc_id']}" for d in ev])
             continue
         sls = [x for x in sl.split("|") if x in by_id]
         if not sls:
             check(f"note.{nid}.line", "Notes", f"{n['title']}: statement line exists", False,
-                  f"Catalogue points at '{sl}', which is not in the template", "")
+                  f"Catalogue points at '{sl}', which is not in the template", "", refs=[f"note:{nid}"])
             continue
         sl = sls[0]
+        nrefs = [f"note:{nid}"] + [f"fig:{x}" for x in sls]
         signs = {x: by_id[x].get("sign", 1) for x in sls}
         lv = [l for x in sls for l in per_line.get(x, [])]
         sgn_of = lambda l: signs[l["statement_line"]]
@@ -769,7 +776,8 @@ def build_notes(eng, run, figures, per_line, by_id, py, fig, link, check, recons
                       base + (f". Explained by {ex['by']}: {ex['explanation']}" if ok_ex and status == "explained" else "")
                       + (f". An explanation by {ex['by']} on {ex['on']} was for different amounts ({ex.get('detail') or 'none recorded'}), "
                          "so it no longer applies" if ex and not ok_ex and status == "fail" else ""),
-                      sl, status=status if status in ("explained", "pending") else None)
+                      sl, status=status if status in ("explained", "pending") else None,
+                      refs=nrefs + [f"doc:{x['doc_id']}" for x in ds])
             # client TB lines for accounts with no schedule (e.g. an entity whose schedule is missing)
             covered_ents = {d["entity"] for d in sdocs}
             for l in covered:
@@ -789,7 +797,7 @@ def build_notes(eng, run, figures, per_line, by_id, py, fig, link, check, recons
         else:
             if stype:
                 check(f"recon.{nid}.schedule", "Reconciliations", f"{n['title']}: supporting schedule received",
-                      False, f"No current {stype} yet; note built from TB accounts", sl, status="pending")
+                      False, f"No current {stype} yet; note built from TB accounts", sl, status="pending", refs=nrefs)
             for l in covered:
                 if l["kind"] == "tb":
                     fid = cat_fig(l["name"])
@@ -815,7 +823,8 @@ def build_notes(eng, run, figures, per_line, by_id, py, fig, link, check, recons
             link(fid, l["id"], l["kind"], sgn_of(l) * l["amount"])
         # PY-only categories keep their row so comparatives show
         for k in py:
-            if k.startswith(f"note.{nid}.") and k != f"note.{nid}.total" and k not in cats:
+            if (k.startswith(f"note.{nid}.") and k != f"note.{nid}.total" and k not in cats
+                    and not k.startswith(f"note.{nid}.mv.")):
                 cats[k] = {"label": k.split(".", 2)[2].replace("_", " ").capitalize(), "cy": 0.0}
                 order.append(k)
         # reclassifications that cancel within the note (current and non-current in one note) are not shown
@@ -832,18 +841,96 @@ def build_notes(eng, run, figures, per_line, by_id, py, fig, link, check, recons
         py_stmt = sum(py.get(x, 0.0) for x in sls)
         py_note = py.get(f"note.{nid}.total")
         if py_note is None:
-            py_note = sum(v for k, v in py.items() if k.startswith(f"note.{nid}.") and k != f"note.{nid}.total")
+            py_note = sum(v for k, v in py.items() if k.startswith(f"note.{nid}.") and k != f"note.{nid}.total"
+                          and not k.startswith(f"note.{nid}.mv."))
         if py and (abs(py_stmt) >= TOL or abs(py_note) >= TOL):
             missing = not any(k.startswith(f"note.{nid}.") for k in py)
             check(f"py.note.{nid}", "Prior year", f"{n['title']}: note comparatives agree to the statement",
                   abs(py_note - py_stmt) < TOL,
                   ("No prior year lines loaded for this note, so its comparative column would print as nil"
                    if missing else f"PY note {py_note:,.2f}, PY statement {py_stmt:,.2f}"),
-                  sl, status="pending" if missing else None)
+                  sl, status="pending" if missing else None, refs=nrefs)
         d = total - stmt_total
         check(f"note.{nid}.ties", "Notes", f"{n['title']}: note total = statement line" + ("s" if len(sls) > 1 else ""),
-              abs(d) < TOL, f"Note {total:,.2f}, statement {stmt_total:,.2f}", sl)
+              abs(d) < TOL, f"Note {total:,.2f}, statement {stmt_total:,.2f}", sl, refs=nrefs)
+        if movement_rows(eng, n):
+            build_movement(n, sls, total, by_id, figures, py, fig, link, check)
     return notes
+
+
+MOVEMENT_LABELS = {"opening": "Carrying amount at beginning of year", "additions": "Additions less disposals",
+                   "depreciation": "Depreciation", "closing": "Carrying amount at end of year"}
+
+
+def movement_rows(eng: Engagement, note: dict) -> list[str]:
+    """The movement rows a note presents under its carrying amounts (``movement_cols`` in the catalogue).
+
+    An engagement whose disclosure table was copied before the column existed falls back to the firm
+    catalogue's setting for the same note.
+
+    Args:
+        eng: The engagement.
+        note: The note's disclosures row.
+
+    Returns:
+        list[str]: Row names such as ``opening``, ``additions``, ``disposals`` and ``depreciation``; empty
+        when the note has no movement table.
+    """
+    val = note.get("movement_cols")
+    if val is None:
+        with open(PLUGIN_ROOT / "catalogue" / "disclosures.csv", newline="", encoding="utf-8-sig") as f:
+            val = next((r.get("movement_cols") or "" for r in csv.DictReader(f) if r["note_id"] == note["note_id"]), "")
+    return [x.strip() for x in (val or "").split("|") if x.strip()]
+
+
+def build_movement(n, sls, total, by_id, figures, py, fig, link, check):
+    """Add the movement in carrying amount to a note (opening, additions less disposals, depreciation, closing).
+
+    Opening is last year's note total. Depreciation is the profit or loss lines whose ``cf_asset`` is one of
+    the note's statement lines, linked to them, so the depreciation line on the statement of financial
+    performance ties to a figure in the note. The register gives closing carrying amounts only, so additions
+    less disposals is what is left; anything other than nil is pending until the register's additions and
+    disposals confirm it (or a reviewer explains it). Nothing is added without a prior year carrying amount
+    (the note total, else the note's statement lines).
+
+    Args:
+        n: The note's disclosures row.
+        sls: The note's statement lines.
+        total: The note total this year.
+        by_id: Statement lines keyed by ID.
+        figures: Figures built so far.
+        py: Prior year amounts keyed by figure ID.
+        fig: The figure recorder from ``build``.
+        link: The link recorder from ``build``.
+        check: The check recorder from ``build``.
+    """
+    nid = n["note_id"]
+    opening = py.get(f"note.{nid}.total")
+    if opening is None and any(x in py for x in sls):
+        opening = sum(py.get(x, 0.0) for x in sls)   # last year's carrying amount on the statement
+    if opening is None:
+        return
+    pre = f"note.{nid}.mv."
+    dep_lines = [l["id"] for l in by_id.values()
+                 if l.get("cf_asset") in sls and l["id"] in figures and l["statement"] == "pl" and "total" not in l]
+    dep = sum(figures[x]["cy"] for x in dep_lines)
+    other = round(total - opening - dep, 2)
+    fig(pre + "opening", MOVEMENT_LABELS["opening"], "note_movement", opening, f"note.{nid}", pre + "closing", pyv=0.0)
+    fig(pre + "additions", MOVEMENT_LABELS["additions"], "note_movement", other, f"note.{nid}", pre + "closing", pyv=0.0)
+    fig(pre + "depreciation", MOVEMENT_LABELS["depreciation"], "note_movement", dep, f"note.{nid}", pre + "closing", pyv=0.0)
+    fig(pre + "closing", MOVEMENT_LABELS["closing"], "note_movement_total", total, f"note.{nid}", f"note.{nid}.total", pyv=0.0)
+    for x in dep_lines:
+        link(pre + "depreciation", x, "figure", figures[x]["cy"])
+    for r in ("opening", "additions", "depreciation"):
+        link(pre + "closing", pre + r, "figure", figures[pre + r]["cy"])
+    refs = [f"note:{nid}", f"fig:{pre}additions"] + [f"fig:{x}" for x in sls + dep_lines]
+    check(f"note.{nid}.movement.additions", "Notes", f"{n['title']}: additions and disposals agree to the register",
+          abs(other) < TOL,
+          (f"Opening {opening:,.2f} less depreciation {-dep:,.2f} is the closing {total:,.2f}: no additions or disposals"
+           if abs(other) < TOL else
+           f"Opening {opening:,.2f}, depreciation {dep:,.2f}, closing {total:,.2f}: additions less disposals of "
+           f"{other:,.2f} is derived. Agree it to the register's additions and disposals for the year"),
+          pre + "additions", status=None if abs(other) < TOL else "pending", refs=refs)
 
 
 def _lc(label: str) -> str:

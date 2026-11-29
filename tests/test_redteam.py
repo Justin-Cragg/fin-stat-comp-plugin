@@ -414,7 +414,7 @@ class RedTeam(unittest.TestCase):
         comp("init", E, "--client", "Evil <img src=x onerror=alert(1)> Ltd", "--balance-date", "2026-03-31",
              "--entities", "ACO=Aco Ltd")
         comp("run", E)
-        self.assertNotIn("<img src=x", (E / "04_outputs/v1/review.html").read_text())
+        self.assertNotIn("<img src=x", (E / "review.html").read_text(encoding="utf-8"))
         self.assertNotIn("<img src=x", (E / "04_outputs/v1/statements.html").read_text())
 
 

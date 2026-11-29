@@ -16,7 +16,7 @@ from .build import (adjusted_tb, base_detail, build, explanation_applies, is_har
 from .intake import current_docs, diff_versions, intake, set_status
 from .proof import proof
 from .render import render
-from .review import build_page
+from .review import build_root_page
 from .store import PLUGIN_ROOT, Engagement, init_engagement, is_person, num, now, slug, today
 from .workflow import next_step
 from .versions import change_report, next_run_name, section_extras, section_fingerprints, snapshot, verify_versions
@@ -385,13 +385,16 @@ def cmd_note_add(a):
     if not _re.fullmatch(r"[a-z0-9][a-z0-9-]{0,59}", a.note_id):
         raise SystemExit("A note id is lower case letters, digits and hyphens, e.g. biological-assets.")
     rows = e.read("disclosures")
-    if any(r["note_id"] == a.note_id for r in rows):
+    old = next((r for r in rows if r["note_id"] == a.note_id), {})
+    if old:
         rows = [r for r in rows if r["note_id"] != a.note_id]
+    from .build import movement_rows
+    mv = a.movement_cols if a.movement_cols is not None else ("|".join(movement_rows(e, old)) if old else "")
     rec = {"note_id": a.note_id, "title": a.title, "statement_line": a.statement_line or "", "schedule_type": a.schedule_type or "",
            "layout": a.layout or ("long" if a.schedule_type else ""), "desc_col": a.desc_col or "description",
            "category_col": a.category_col or "category", "amount_col": a.amount_col or "amount",
            "category_cols": a.category_cols or "", "include_rule": a.include_rule, "request_item": a.request_item or "",
-           "narrative": f"{a.note_id}.html", "checks": a.checks or ""}
+           "narrative": f"{a.note_id}.html", "checks": a.checks or "", "movement_cols": mv}
     rows.append(rec)
     e.write("disclosures", rows)
     p = e.path("05_template", "notes", f"{a.note_id}.html")
@@ -670,13 +673,15 @@ def cmd_run(a):
 
     Builds the figures, renders the statements, runs the proofing checks,
     applies reviewers' explanations that still match, saves the run's records,
-    clears sign-offs on sections that changed, freezes the version, writes the
-    change report from the previous run, and writes ``statements.html``,
-    ``proof_text.txt`` and ``review.html`` to ``04_outputs/<run tag>``.
+    clears sign-offs on sections that changed, freezes the version (with its
+    rendered statements), writes the change report from the previous run,
+    writes ``statements.html`` and ``proof_text.txt`` to ``04_outputs/<run tag>``,
+    and rebuilds the one review page, ``review.html`` at the engagement root.
 
     Args:
         a: Parsed arguments: ``--label`` for the run name and ``--start`` for
-            the figure the review page opens on.
+            the figure the review page opens on (it opens on the whole
+            engagement if not given).
     """
     e = eng_of(a)
     if a.pro_forma:
@@ -700,6 +705,10 @@ def cmd_run(a):
     from .disclosure import checklist
     dchecks, dmd = checklist(run, doc, e.profile(), figs)
     checks = res["checks"] + rchecks + pchecks + dchecks
+    from .points import points_check
+    pc = points_check(e, run)
+    if pc:
+        checks.append(pc)
     expl = {x["check_id"]: x for x in e.read("explanations")}
     for c in checks:
         x = expl.get(c["check_id"])
@@ -724,7 +733,7 @@ def cmd_run(a):
         if s["section"] in fps and s["fingerprint"] and s["fingerprint"] != fps[s["section"]]:
             cleared.append(s["section"]); s["fingerprint"] = ""
     e.write("signoffs", so)
-    snapshot(e, run)
+    snapshot(e, run, doc)
     changes = change_report(e, prev, run) if prev else None
     od = e.path("04_outputs", run.split("_")[0])
     od.mkdir(parents=True, exist_ok=True)
@@ -735,8 +744,7 @@ def cmd_run(a):
     (od / "proof_text.txt").write_text(text, encoding="utf-8")
     if dmd:
         (od / "rdr_checklist.md").write_text(dmd, encoding="utf-8")
-    page = build_page(e, run, res, doc, checks, changes, prev, a.start)
-    (od / "review.html").write_text(page, encoding="utf-8")
+    page = build_root_page(e, a.start)
     e.log(a.who, "run", f"{run}: {len(res['figures'])} figures, {len(checks)} checks")
     summ = {}
     for c in checks:
@@ -763,7 +771,7 @@ def cmd_run(a):
          "failing": [f"{c['area']}: {c['description']} ({c['detail']})" for c in checks if c["status"] == "fail"],
          "pending": [f"{c['area']}: {c['description']} ({c['detail']})" for c in checks if c["status"] == "pending"],
          "moved": len(changes["moved"]) if changes else 0, "signoffs_cleared": cleared,
-         "review_page": str(od / "review.html"), "statements": str(od / "statements.html"),
+         "review_page": str(page), "statements": str(od / "statements.html"),
          "change_report": str(e.path("04_outputs", f"change_report_{prev.split('_')[0]}_to_{run.split('_')[0]}.md")) if prev else None})
 
 
@@ -792,6 +800,12 @@ def cmd_signoff(a):
     fps = section_fingerprints(figs, section_extras(e, notes))
     if a.section not in fps:
         raise SystemExit(f"Unknown section {a.section}. Sections: {', '.join(sorted(fps))}")
+    from .points import live
+    open_pts = live(e, a.section)
+    if open_pts:
+        raise SystemExit(f"{a.section} has review points that aren't cleared: "
+                         + "; ".join(f"{p['point_id']} ({p['status']}) {p['text'][:70].rstrip('.')}" for p in open_pts)
+                         + ". Answer them (`points respond`) and have the reviewer clear them first.")
     rows = [s for s in e.read("signoffs") if s["section"] != a.section]
     rows.append({"section": a.section, "by": a.who, "on": today(), "run": run, "fingerprint": fps[a.section]})
     e.write("signoffs", rows)
@@ -908,6 +922,60 @@ def cmd_status(a):
          "next": next_step(e)})
 
 
+def cmd_review(a):
+    """``review``: rebuild the review page (``review.html`` at the engagement root) without a new version.
+
+    Use after review points are loaded or answered, or when journals or documents change status, so the
+    page shows the register as it is now. The statements and checks are still the latest run's.
+
+    Args:
+        a: Parsed arguments: ``--start`` for the figure the page opens on.
+    """
+    e = eng_of(a)
+    page = build_root_page(e, a.start)
+    out({"review_page": str(page), "run": e.latest_run(),
+         "open_points": len([p for p in e.read("review_points") if p["status"] in ("open", "responded")])})
+
+
+def cmd_points(a):
+    """``points``: the reviewer's review points (import from the review page, list, answer, clear).
+
+    Args:
+        a: Parsed arguments: ``action`` and its options (``--file``, ``--id``, ``--text``, ``--ref``,
+            ``--open``, ``--section``).
+
+    Raises:
+        SystemExit: If a required option is missing.
+    """
+    from . import points as P
+    e = eng_of(a)
+    if a.action == "list":
+        rows = e.read("review_points")
+        reps = e.read("review_point_replies")
+        if a.open:
+            rows = [r for r in rows if r["status"] in P.LIVE]
+        if a.section:
+            rows = [r for r in rows if r["section"] == a.section]
+        out([{**r, "replies": [x for x in reps if x["point_id"] == r["point_id"]]} for r in rows])
+        return
+    if a.action == "import":
+        if not a.file:
+            raise SystemExit("points import needs --file (the file exported from the review page).")
+        res = P.import_file(e, a.file, a.who)
+    else:
+        if not a.id:
+            raise SystemExit(f"points {a.action} needs --id (such as RP001).")
+        if a.action == "respond":
+            if not a.text:
+                raise SystemExit("points respond needs --text: what was done, or why nothing needs doing.")
+            res = P.respond(e, a.id, a.text, a.who, a.ref or "")
+        else:
+            res = P.close(e, a.id, a.who, "cleared" if a.action == "clear" else "withdrawn")
+    page = build_root_page(e) if e.latest_run() else None
+    out({"result": res, "review_page": str(page) if page else None,
+         "open_points": [f"{p['point_id']} ({p['status']})" for p in P.live(e)]})
+
+
 def cmd_compare(a):
     """``compare``: print the change report between two runs.
 
@@ -979,6 +1047,8 @@ def main(argv=None):
     s.add_argument("--category-col"); s.add_argument("--amount-col"); s.add_argument("--category-cols")
     s.add_argument("--include-rule", default="if_balance", choices=["always", "if_balance", "if_py", "include", "exclude"])
     s.add_argument("--request-item"); s.add_argument("--narrative"); s.add_argument("--checks")
+    s.add_argument("--movement-cols", help="Movement rows under the note's table, e.g. opening|additions|disposals|depreciation "
+                                           "(kept from the existing note if not given; blank for none)")
     s = sp("journal", cmd_journal, "Adjustments register")
     s.add_argument("action", choices=["add", "amend", "withdraw", "approve", "reject", "rollforward", "report", "list"])
     s.add_argument("--id"); s.add_argument("--type", choices=list(J.TYPES)); s.add_argument("--reason")
@@ -1006,9 +1076,18 @@ def main(argv=None):
     s.add_argument("action", choices=["build", "outstanding", "mark"]); s.add_argument("--id")
     s.add_argument("--status", choices=["outstanding", "received", "not needed", "chased"])
     s = sp("run", cmd_run, "Build statements, run every check, save a new version and the review page")
-    s.add_argument("--label", default="draft"); s.add_argument("--start", default="bs.ar")
+    s.add_argument("--label", default="draft"); s.add_argument("--start", help="Figure the review page opens on")
     s.add_argument("--pro-forma", action="store_true", help="Preview with proposed journals; saves nothing")
     s = sp("signoff", cmd_signoff, "Sign off a statement or note"); s.add_argument("section")
+    s = sp("review", cmd_review, "Rebuild the review page at the engagement root (no new version)")
+    s.add_argument("--start", help="Figure the review page opens on")
+    s = sp("points", cmd_points, "Review points: import from the review page, list, respond, clear, withdraw")
+    s.add_argument("action", choices=["import", "list", "respond", "clear", "withdraw"])
+    s.add_argument("--file", help="The file exported from the review page (import)")
+    s.add_argument("--id", help="Point id, such as RP001"); s.add_argument("--text", help="The answer (respond)")
+    s.add_argument("--ref", help="What resolves it: a journal, document or run (respond)")
+    s.add_argument("--open", action="store_true", help="Only points not cleared (list)")
+    s.add_argument("--section", help="Only points in this section, such as bs or note.ppe (list)")
     sp("status", cmd_status, "Where the engagement is up to, and the next skill to load")
     s = sp("entity-set", cmd_entity_set, "Set an entity's currency or the group's ownership of it")
     s.add_argument("--entity"); s.add_argument("--currency"); s.add_argument("--ownership", type=float)

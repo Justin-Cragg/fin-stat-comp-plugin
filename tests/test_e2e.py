@@ -1,6 +1,7 @@
 """End-to-end test on the synthetic Kōwhai engagement. Run: python3 -m unittest discover -s tests"""
 import csv
 import json
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -32,7 +33,7 @@ class EndToEnd(unittest.TestCase):
     def setUpClass(cls):
         """Run the demo script into a temporary folder shared by every test."""
         cls.tmp = tempfile.TemporaryDirectory()
-        subprocess.run(["bash", str(ROOT / "examples/synthetic/run_demo.sh"), cls.tmp.name], check=True,
+        subprocess.run([shutil.which("bash") or "bash", str(ROOT / "examples/synthetic/run_demo.sh"), cls.tmp.name], check=True,
                        capture_output=True, text=True)
         cls.E = Path(cls.tmp.name) / "Kowhai Joinery Group FY2026"
         cls.rec = cls.E / "02_records"
@@ -155,10 +156,11 @@ class EndToEnd(unittest.TestCase):
         self.assertIn("named person", r.stderr)
 
     def test_review_page_has_clickable_figures(self):
-        """The review page carries figure IDs on its numbers and the embedded trace data."""
-        html = (self.E / "04_outputs/v4/review.html").read_text()
+        """One review page at the engagement root carries figure IDs on its numbers and the embedded trace data."""
+        html = (self.E / "review.html").read_text(encoding="utf-8")
         self.assertIn('data-fig="bs.ar"', html)
         self.assertIn("const DATA=", html)
+        self.assertFalse((self.E / "04_outputs/v4/review.html").exists())
 
 
 if __name__ == "__main__":

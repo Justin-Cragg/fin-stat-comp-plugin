@@ -23,11 +23,13 @@ import shlex
 
 ENGINE = re.compile(r"comp\.py|compkit|\$\{?COMP\b")
 DECISIONS = {"approve": "approve a journal", "reject": "reject a journal", "signoff": "sign off a section",
-             "explain": "record a reviewer's explanation for a check"}
+             "explain": "record a reviewer's explanation for a check",
+             "points clear": "clear a review point", "points withdraw": "withdraw a review point",
+             "points import": "load review points from a review page export, recorded as raised by the reviewer named in the file"}
 # Python calls straight into the engine's decision functions, bypassing the command line
-DIRECT = re.compile(r"\b(approve|reject|cmd_signoff|cmd_explain)\s*\(")
+DIRECT = re.compile(r"\b(approve|reject|cmd_signoff|cmd_explain|cmd_points|import_file)\s*\(")
 RECORDS = re.compile(r"0[123]_(records|received|versions)|(adjustments|adjustment_lines|explanations|signoffs|mapping|"
-                     r"documents|tb_lines|schedule_lines|checks|figures|links|tax_workpaper)\.csv|log\.csv|py_figures\.csv|profile\.json")
+                     r"documents|tb_lines|schedule_lines|checks|figures|links|tax_workpaper|review_points|review_point_replies)\.csv|log\.csv|py_figures\.csv|profile\.json")
 # a path that is itself part of the records (a redirect or copy *into* it is a hand edit)
 RECORDS_PATH = re.compile(r"0[123]_(records|received|versions)|py_figures\.csv['\"]?$|profile\.json['\"]?$|(^|[/\\])log\.csv['\"]?$")
 REDIRECT = re.compile(r"(?<![<>=!])>{1,2}(?!&)\s*((?:\"[^\"]*\"|'[^']*'|[^\s;|&<>])+)")
@@ -79,7 +81,8 @@ def decision_in(seg: str) -> str | None:
 
     Returns:
         str | None: ``"approve"`` or ``"reject"`` (after ``journal``),
-        ``"signoff"``, ``"explain"``, or None if it makes no decision.
+        ``"signoff"``, ``"explain"``, ``"points clear"``, ``"points withdraw"`` or
+        ``"points import"`` (after ``points``), or None if it makes no decision.
     """
     try:
         toks = shlex.split(seg)
@@ -91,6 +94,11 @@ def decision_in(seg: str) -> str | None:
         for t in ("approve", "reject"):
             if t in after:
                 return t
+    if "points" in toks:
+        after = toks[toks.index("points") + 1:]
+        for t in ("clear", "withdraw", "import"):
+            if t in after:
+                return f"points {t}"
     for t in ("signoff", "explain"):
         if t in toks:
             return t
@@ -156,7 +164,7 @@ def decide(tool: str, inp: dict) -> tuple[str, str] | None:
     if tool == "Bash":
         cmd = inp.get("command", "") or ""
         for seg in segments(cmd) if ENGINE.search(cmd) else []:
-            d = decision_in(seg) if ENGINE.search(seg) or "journal" in seg or "signoff" in seg else None
+            d = decision_in(seg) if ENGINE.search(seg) or "journal" in seg or "signoff" in seg or "points" in seg else None
             if d:
                 return "ask", (f"Reviewer decision: this would {DECISIONS[d]}, recorded as made by '{who_of(seg)}'. "
                                "Accept only if that is you, or that person told you to in this conversation. "

@@ -290,6 +290,7 @@ def render(eng, run: str, result: dict) -> tuple[str, list[dict]]:
             tid = f"note.{n['note_id']}.total"
             table = (f'<table>{head.replace(">Note<", "><")}<tbody>{"".join(rows)}'
                      f'<tr class="total"><td>Total</td><td></td>{cell(tid, "cy")}{cell(tid, "py")}</tr></tbody></table>')
+            table += movement_table(n["note_id"], figs, cell, ctx)
         parts.append(f'<div class="note" id="note-{n["note_id"]}" data-note="{n["note_id"]}"><h3>{no}. {html.escape(n["title"])}</h3>'
                      f'{narrative}{table}</div>')
     parts.append("</section>")
@@ -298,6 +299,7 @@ def render(eng, run: str, result: dict) -> tuple[str, list[dict]]:
     parts.append("</article>")
     doc = "\n".join(parts)
 
+    checks += note_tie_checks(run, doc, lines, figs, links, notes, note_no, visible)
     checks += casting_checks(run, figs, links, rnd)
     checks += reference_checks(run, doc, note_no, notes)
     referenced = {l.get("note") for l in lines if l.get("note") and visible(l["id"])}
@@ -306,6 +308,99 @@ def render(eng, run: str, result: dict) -> tuple[str, list[dict]]:
                    "description": "Every note with numbers is referenced from its statement line",
                    "status": "fail" if unref else "pass", "detail": ", ".join(unref), "figure_id": ""})
     return doc, checks
+
+
+def movement_table(nid, figs, cell, ctx):
+    """Render a note's movement in carrying amount (opening, additions less disposals, depreciation, closing).
+
+    Shown for the current year only, and only when the build made the movement (``note.<id>.mv.*``).
+    Additions less disposals is left out when it is nil.
+
+    Args:
+        nid: Note ID.
+        figs: Figures keyed by figure ID.
+        cell: The number-cell renderer from ``render``.
+        ctx: Placeholder values, from ``context``.
+
+    Returns:
+        str: The table HTML, or blank.
+    """
+    pre = f"note.{nid}.mv."
+    if pre + "closing" not in figs:
+        return ""
+    rows = []
+    for r in ("opening", "additions", "depreciation", "closing"):
+        f = figs.get(pre + r)
+        if not f or (r == "additions" and abs(f["cy"]) < 0.5):
+            continue
+        rows.append(f'<tr class="{"total" if r == "closing" else ""}"><td>{html.escape(f["label"])}</td>{cell(pre + r, "cy")}</tr>')
+    return (f'<table class="movement"><thead><tr><th>Movement in carrying amount</th><th class="n">{ctx["year"]}<br>$</th>'
+            f'</tr></thead><tbody>{"".join(rows)}</tbody></table>')
+
+
+def note_tie_checks(run, doc, lines, figs, links, notes, note_no, visible):
+    """Check that every note reference on a statement line points at a note that shows that amount.
+
+    A line in the note's own group of statement lines ties through the note total (``note.<id>.ties``). Any
+    other line needs a figure in the note: the line's ``note_fig`` in the template (``-`` in front to flip
+    the sign), else, for a depreciation line whose ``cf_asset`` is in the note's group, the note's
+    depreciation movement, else the line's own figure used in the note's wording. A line that ties is linked
+    to the note figure (``note_tie``) so the review page can show the tie.
+
+    Args:
+        run: Run tag for the check rows.
+        doc: The rendered document HTML.
+        lines: Statement lines from ``statement_lines``.
+        figs: Figures keyed by figure ID.
+        links: The run's link rows; tie links are added to it.
+        notes: The notes included in the document.
+        note_no: Note ID mapped to its displayed note number.
+        visible: Tells whether a figure is shown.
+
+    Returns:
+        list[dict]: One ``ref.<line>.ties`` check per line that references a note outside its group.
+    """
+    out = []
+    by_note = {n["note_id"]: n for n in notes}
+    for l in lines:
+        nid = l.get("note")
+        if not nid or nid not in note_no or not visible(l["id"]) or "total" in l:
+            continue
+        n = by_note[nid]
+        group = [x for x in (n.get("statement_line") or "").split("|") if x]
+        if l["id"] in group:
+            continue
+        f = figs[l["id"]]
+        cid = f"ref.{l['id']}.ties"
+        refs = f"fig:{l['id']}|note:{nid}"
+        desc = f"{f['label']}: agrees to note {note_no[nid]} ({n['title']})"
+        target = l.get("note_fig") or ""
+        sign = 1
+        if target.startswith("-"):
+            sign, target = -1, target[1:]
+        if not target and l.get("cf_asset") in group and f"note.{nid}.mv.depreciation" in figs:
+            target = f"note.{nid}.mv.depreciation"
+        m = re.search(rf'<div class="note" id="note-{re.escape(nid)}".*?(?=<div class="note" |</section>)', doc, re.S)
+        in_words = bool(m) and f'data-fig="{l["id"]}"' in m.group(0)
+        if target and target in figs:
+            t = sign * figs[target]["cy"]
+            d = round(f["cy"] - t, 2)
+            links.append({"run": run, "figure_id": l["id"], "child_id": target, "child_kind": "note_tie", "amount": round(t, 2)})
+            out.append({"run": run, "check_id": cid, "area": "References", "description": desc,
+                        "status": "pass" if abs(d) < 1 else "fail",
+                        "detail": f"Statement {f['cy']:,.2f}, note ({figs[target]['label']}) {t:,.2f}"
+                                  + (f", difference {d:,.2f}" if abs(d) >= 1 else ""),
+                        "figure_id": l["id"], "refs": refs + f"|fig:{target}"})
+        elif in_words:
+            out.append({"run": run, "check_id": cid, "area": "References", "description": desc, "status": "pass",
+                        "detail": f"{f['cy']:,.2f} is quoted in the note's wording", "figure_id": l["id"], "refs": refs})
+        else:
+            out.append({"run": run, "check_id": cid, "area": "References", "description": desc, "status": "pending",
+                        "detail": (f"The line refers to note {note_no[nid]} but nothing in the note shows {f['cy']:,.2f}"
+                                   + (f" (the template's note_fig {target} isn't in this run)" if target else "")
+                                   + ". Show the amount in the note, set note_fig on the line, or take the reference off"),
+                        "figure_id": l["id"], "refs": refs})
+    return out
 
 
 def render_equity(figs, cell, head, ctx, st=None, lines=None, rnd=1):
@@ -433,10 +528,10 @@ def casting_checks(run, figs, links, rnd):
     for l in links:
         if l["child_kind"] in ("figure", "figure_neg") and l["child_id"] in figs:
             kids.setdefault(l["figure_id"], []).append(l)
-    issues, rounding = [], []
+    issues, rounding, bad = [], [], []
     for fid, ls in kids.items():
         f = figs[fid]
-        if f["kind"] not in ("total", "note_total", "cash_flow_total", "equity_total"):
+        if f["kind"] not in ("total", "note_total", "cash_flow_total", "equity_total", "note_movement_total"):
             continue
         for period in ("cy", "py"):
             if period == "py" and not f.get("has_py"):
@@ -451,8 +546,10 @@ def casting_checks(run, figs, links, rnd):
             if d == 0:
                 continue
             (rounding if abs(d) <= 2 * rnd else issues).append(f"{f['label']} ({period.upper()}): shown {shown:,}, parts add to {parts:,}")
+            bad.append(f"fig:{fid}")
     out.append({"run": run, "check_id": "cast.totals", "area": "Casting", "description": "Every total adds up from the numbers as displayed",
-                "status": "fail" if issues else "pass", "detail": "; ".join(issues), "figure_id": ""})
+                "status": "fail" if issues else "pass", "detail": "; ".join(issues), "figure_id": "",
+                "refs": "|".join(dict.fromkeys(bad))})
     out.append({"run": run, "check_id": "cast.rounding", "area": "Casting", "description": "No rounding differences in displayed totals",
                 "status": "explained" if rounding else "pass",
                 "detail": ("Rounding differences of up to $2, within firm rounding rule: " + "; ".join(rounding)) if rounding else "",

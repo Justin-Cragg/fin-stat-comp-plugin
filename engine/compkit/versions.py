@@ -25,16 +25,18 @@ def next_run_name(eng: Engagement, label: str) -> str:
     return f"v{n}_{slug(label).lower() or 'run'}_{today()}"
 
 
-def snapshot(eng: Engagement, run_dir: str) -> None:
+def snapshot(eng: Engagement, run_dir: str, doc_html: str | None = None) -> None:
     """Freeze the current records into a new run folder in ``03_versions``.
 
-    Copies every record table, the profile and the prior-year figures, then
-    writes ``manifest.json`` with a SHA-256 of each file so later edits to the
-    frozen copy can be detected.
+    Copies every record table, the profile and the prior-year figures, and the
+    rendered statements as ``doc.html`` (so the wording of every version can be
+    compared later), then writes ``manifest.json`` with a SHA-256 of each file so
+    later edits to the frozen copy can be detected.
 
     Args:
         eng: The engagement.
         run_dir: Name of the new run folder, from ``next_run_name``.
+        doc_html: The run's rendered statements, if any.
 
     Raises:
         SystemExit: If the run folder already exists. Versions are never overwritten.
@@ -49,6 +51,8 @@ def snapshot(eng: Engagement, run_dir: str) -> None:
     py = eng.path("00_prior_year", "py_figures.csv")
     if py.exists():
         shutil.copy2(py, d / "py_figures.csv")
+    if doc_html is not None:
+        (d / "doc.html").write_text(doc_html, encoding="utf-8")
     manifest = {p.name: _sha(p) for p in sorted(d.iterdir()) if p.is_file()}
     with open(d / "manifest.json", "w", encoding="utf-8") as f:
         json.dump({"run": run_dir, "files": manifest}, f, indent=1)
@@ -159,26 +163,26 @@ def expand(fid: str, kids: dict, tb_idx, sl_idx, sign=1.0, seen=None) -> dict[st
     return out
 
 
-def change_report(eng: Engagement, old_run: str, new_run: str) -> dict:
-    """Explain every figure that moved between two runs.
+def compute_changes(eng: Engagement, old_run: str, new_run: str, figs=None, links=None) -> dict:
+    """Work out every figure that moved between two runs, without writing anything.
 
-    For each figure whose current-year amount moved by 50 cents or more, the
-    report lists the source lines whose contributions changed. It also lists
-    prior-year comparatives that changed, and the documents and journals that
-    are new or changed status between the two runs. Writes JSON, CSV and
-    Markdown versions to ``04_outputs``.
+    For each figure whose current-year amount moved by 50 cents or more, lists
+    the source lines whose contributions changed. Also lists prior-year
+    comparatives that changed, and the documents and journals that are new or
+    changed status between the two runs.
 
     Args:
         eng: The engagement.
         old_run: Earlier run folder name.
         new_run: Later run folder name.
+        figs: The figures table, if already read (comparing many runs reads it once).
+        links: The links table, if already read.
 
     Returns:
-        dict: The report, with keys ``from``, ``to``, ``moved``, ``py_moved``,
-        ``documents`` and ``journals``.
+        dict: ``from``, ``to``, ``moved``, ``py_moved``, ``documents`` and ``journals``.
     """
-    figs = eng.read("figures")
-    links = eng.read("links")
+    figs = eng.read("figures") if figs is None else figs
+    links = eng.read("links") if links is None else links
     old = {f["figure_id"]: f for f in figs if f["run"] == old_run}
     new = {f["figure_id"]: f for f in figs if f["run"] == new_run}
     tb_idx = {l["line_id"]: l for l in eng.read("tb_lines")}
@@ -241,11 +245,113 @@ def change_report(eng: Engagement, old_run: str, new_run: str) -> dict:
     new_docs = [d for d in docs_new if (d["doc_id"], d["version"]) not in k_old or k_old[(d["doc_id"], d["version"])] != d["status"]]
     j_old = {j["journal_id"]: j["status"] for j in _records_at(eng, old_run, "adjustments")}
     new_j = [j for j in _records_at(eng, new_run, "adjustments") if j_old.get(j["journal_id"]) != j["status"]]
-    rep = {"from": old_run, "to": new_run, "moved": moved, "py_moved": py_moved,
-           "documents": [{"doc_id": d["doc_id"], "version": d["version"], "family": d["family"], "status": d["status"],
-                          "reason": d["reason"]} for d in new_docs],
-           "journals": [{"journal_id": j["journal_id"], "type": j["journal_type"], "reason": j["reason"], "status": j["status"],
-                         "total": j["total"]} for j in new_j]}
+    return {"from": old_run, "to": new_run, "moved": moved, "py_moved": py_moved,
+            "documents": [{"doc_id": d["doc_id"], "version": d["version"], "family": d["family"], "status": d["status"],
+                           "reason": d["reason"]} for d in new_docs],
+            "journals": [{"journal_id": j["journal_id"], "type": j["journal_type"], "reason": j["reason"], "status": j["status"],
+                          "total": j["total"]} for j in new_j]}
+
+
+def run_doc(eng: Engagement, run: str) -> str | None:
+    """The rendered statements of a run: its frozen ``doc.html``, else the run's ``statements.html``.
+
+    Args:
+        eng: The engagement.
+        run: Run folder name.
+
+    Returns:
+        str | None: The statements article, or None when neither file exists.
+    """
+    from .textdiff import article
+    p = eng.path("03_versions", run, "doc.html")
+    if p.exists():
+        return p.read_text(encoding="utf-8")
+    p = eng.path("04_outputs", run.split("_")[0], "statements.html")
+    if p.exists():
+        return article(p.read_text(encoding="utf-8"))
+    return None
+
+
+def check_changes(old: list[dict], new: list[dict]) -> list[dict]:
+    """Checks whose status changed between two runs, and checks that are new or gone.
+
+    Args:
+        old: The earlier run's check rows.
+        new: The later run's check rows.
+
+    Returns:
+        list[dict]: ``check_id``, ``area``, ``description``, ``old`` and ``new`` status (blank when the check
+        didn't exist), and the later ``detail``.
+    """
+    o = {c["check_id"]: c for c in old}
+    n = {c["check_id"]: c for c in new}
+    out = []
+    for cid in list(n) + [c for c in o if c not in n]:
+        a, b = o.get(cid), n.get(cid)
+        if a and b and a["status"] == b["status"]:
+            continue
+        c = b or a
+        out.append({"check_id": cid, "area": c["area"], "description": c["description"],
+                    "old": a["status"] if a else "", "new": b["status"] if b else "", "detail": (b or {}).get("detail", "")})
+    return out
+
+
+def compare_versions(eng: Engagement, base: str, cur: str, cuts: dict | None = None, tables: dict | None = None) -> dict:
+    """Everything that changed from one version to a later one: figures, wording, notes and checks.
+
+    Args:
+        eng: The engagement.
+        base: The earlier run folder name.
+        cur: The later run folder name.
+        cuts: Cut statements by run (``textdiff.cut``), to reuse across many comparisons.
+        tables: Already-read ``figures``, ``links`` and ``checks`` tables.
+
+    Returns:
+        dict: The ``compute_changes`` report plus ``text`` and ``structure`` (from ``textdiff.compare``),
+        ``text_available``, ``checks`` (from ``check_changes``) and ``base_cy`` (each figure's current-year
+        amount in the earlier version).
+    """
+    from .textdiff import compare, cut
+    tables = tables or {}
+    figs = tables.get("figures") or eng.read("figures")
+    links = tables.get("links") or eng.read("links")
+    chk = tables.get("checks") or eng.read("checks")
+    rep = compute_changes(eng, base, cur, figs, links)
+    cuts = cuts if cuts is not None else {}
+    for r in (base, cur):
+        if r not in cuts:
+            d = run_doc(eng, r)
+            cuts[r] = cut(d) if d is not None else None
+    t = compare(cuts[base], cuts[cur]) if cuts[cur] is not None else {"available": False, "text": [], "structure": {}}
+    rep.update({"text": t["text"], "structure": t["structure"], "text_available": t["available"],
+                "checks": check_changes([c for c in chk if c["run"] == base], [c for c in chk if c["run"] == cur]),
+                "base_cy": {f["figure_id"]: num(f["cy"]) for f in figs if f["run"] == base}})
+    return rep
+
+
+def change_report(eng: Engagement, old_run: str, new_run: str) -> dict:
+    """Explain everything that changed between two runs and write the change report.
+
+    Figures that moved, down to the source lines that caused each movement;
+    prior-year comparatives that changed; documents and journals that are new
+    or changed status; wording, notes and statement lines that changed; and
+    checks whose status changed. Writes JSON, CSV and Markdown versions to
+    ``04_outputs``.
+
+    Args:
+        eng: The engagement.
+        old_run: Earlier run folder name.
+        new_run: Later run folder name.
+
+    Returns:
+        dict: The report, with keys ``from``, ``to``, ``moved``, ``py_moved``,
+        ``documents``, ``journals``, ``text``, ``structure``, ``text_available``
+        and ``checks``.
+    """
+    from .textdiff import summary_md
+    rep = compare_versions(eng, old_run, new_run)
+    rep.pop("base_cy", None)
+    moved, py_moved = rep["moved"], rep["py_moved"]
     out = eng.path("04_outputs", f"change_report_{old_run.split('_')[0]}_to_{new_run.split('_')[0]}")
     with open(out.with_suffix(".json"), "w", encoding="utf-8") as fh:
         json.dump(rep, fh, indent=1)
@@ -277,6 +383,11 @@ def change_report(eng: Engagement, old_run: str, new_run: str) -> dict:
                      "Check why these changed (00_prior_year/history holds the replaced file).\n\n"
                      "| Figure | Before | After | Change |\n|---|---:|---:|---:|\n" + "".join(
                          f"| {m['label']} ({m['figure_id']}) | {m['old']:,.0f} | {m['new']:,.0f} | {m['change']:+,.0f} |\n" for m in py_moved))
+        fh.write(summary_md({"available": rep["text_available"], "text": rep["text"], "structure": rep["structure"]}))
+        if rep["checks"]:
+            fh.write("\n## Checks whose status changed\n\n| Check | Before | After | Detail |\n|---|---|---|---|\n" + "".join(
+                f"| {c['area']}: {c['description']} | {c['old'] or 'new'} | {c['new'] or 'gone'} | {c['detail'][:160].replace('|', '/')} |\n"
+                for c in rep["checks"]))
     return rep
 
 

@@ -52,7 +52,9 @@ SCHEMAS: dict[str, list[str]] = {
     ],
     "figures": ["run", "figure_id", "label", "kind", "cy", "py", "statement", "parent"],
     "links": ["run", "figure_id", "child_id", "child_kind", "amount"],
-    "checks": ["run", "check_id", "area", "description", "status", "detail", "figure_id"],
+    # refs: what else the check is about, pipe-separated typed references (fig:<id>, note:<id>, journal:<id>,
+    # doc:<id>, acct:<entity>:<account>), so the review page can show a figure's or note's own checks
+    "checks": ["run", "check_id", "area", "description", "status", "detail", "figure_id", "refs"],
     "requests": [
         "request_id", "item", "entity", "schedule_type", "reason", "status",
         "requested_on", "last_chased", "doc_id",
@@ -62,10 +64,16 @@ SCHEMAS: dict[str, list[str]] = {
     "disclosures": [
         "note_id", "title", "statement_line", "schedule_type", "layout", "desc_col",
         "category_col", "amount_col", "category_cols", "include_rule", "request_item",
-        "narrative", "checks",
+        "narrative", "checks", "movement_cols",
     ],
     "tax_workpaper": ["entity", "kind", "item", "amount"],
     "fx_rates": ["entity", "rate_type", "account", "rate", "amount", "source", "set_by", "set_on"],
+    # reviewer's points raised on the review page (exported from the page, then `points import`)
+    "review_points": [
+        "point_id", "raised_by", "raised_on", "run", "anchor_kind", "anchor_id", "period", "anchor_value",
+        "anchor_label", "section", "text", "status", "cleared_by", "cleared_on", "action_ref", "page_id",
+    ],
+    "review_point_replies": ["point_id", "seq", "by", "on", "text", "page_id"],
 }
 
 LOG_COLUMNS = ["when", "who", "action", "detail"]

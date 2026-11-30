@@ -1,5 +1,6 @@
-/* Review page. DATA is embedded by review.py. Nothing here writes to the engagement: review points are kept
-   in this browser until the reviewer exports them, and `points import` loads the file into the register. */
+/* Review page. DATA is embedded by review.py. Nothing here writes to the engagement: review points and journal
+   decisions (approve or reject) are kept in this browser until the reviewer exports them, and `points import`
+   loads the file into the register. */
 const F=DATA.figures,K=DATA.links,TB=DATA.tb,SL=DATA.sl,JL=DATA.jl,JN=DATA.journals,DOCS=DATA.docs,REC=DATA.recons,NOTES=DATA.notes;
 const fmt=v=>{if(v===null||v===undefined||v==="")return "";v=Number(v);v=Math.sign(v)*Math.round(Math.abs(v));if(!v)return "-";const s=Math.abs(v).toLocaleString("en-NZ");return v<0?"("+s+")":s};
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -7,18 +8,46 @@ const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const today=()=>{const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
 const uid=()=>(window.crypto&&crypto.randomUUID)?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2);
 const node=o=>esc(JSON.stringify(o));
+const PENDING=new Set(["proposed","awaiting second approval","draft"]);
+const sameName=(a,b)=>String(a||"").toLowerCase().replace(/\s+/g," ").trim()===String(b||"").toLowerCase().replace(/\s+/g," ").trim();
+let rejectOpen=null;
 let tab="trace",path=[],period="cy",jfilter="all",pfilter="live",scope=null,base=DATA.base,form=null,replyTo=null,focusBlock=null;
 if(base&&!DATA.compare[base])base=null;
 
 /* ---------- reviewer's drafts, kept in this browser ---------- */
 const LS="fsreview:"+DATA.key;
-let local={reviewer:"",points:[],replies:[],clears:[]};
+let local={reviewer:"",points:[],replies:[],clears:[],decisions:[]};
 try{Object.assign(local,JSON.parse(localStorage.getItem(LS)||"{}"))}catch(e){}
 function saveLocal(){try{localStorage.setItem(LS,JSON.stringify(local))}catch(e){}}
 (function dropImported(){const pp=new Set(DATA.points.map(p=>p.page_id).filter(Boolean)),rr=new Set(DATA.replies.map(r=>r.page_id).filter(Boolean));
   const closed=new Set(DATA.points.filter(p=>p.status==="cleared"||p.status==="withdrawn").map(p=>p.point_id));
   local.points=local.points.filter(p=>!pp.has(p.page_id));local.replies=local.replies.filter(r=>!rr.has(r.page_id));
-  local.clears=local.clears.filter(c=>!closed.has(c.point_id));saveLocal()})();
+  local.clears=local.clears.filter(c=>!closed.has(c.point_id));
+  local.decisions=(local.decisions||[]).filter(d=>{const j=JN[d.journal_id];return j&&PENDING.has(j.status)&&!(j.status==="awaiting second approval"&&sameName(j.approved_by,d.by))});
+  saveLocal()})();
+/* ---------- journal decisions ---------- */
+function decisionOf(jid){return local.decisions.find(d=>d.journal_id===jid)}
+function stale(d){const j=JN[d.journal_id];return !!(j&&j.page_hash&&d.lines_hash!==j.page_hash)}
+function pendingJournals(){return Object.values(JN).filter(j=>PENDING.has(j.status))}
+function canDecide(j){if(!PENDING.has(j.status))return "";if(!local.reviewer)return "Add your name on the Points tab first.";
+  if(sameName(j.raised_by,local.reviewer))return "You raised this journal, so someone else approves it.";
+  if(j.status==="awaiting second approval"&&sameName(j.approved_by,local.reviewer))return "You gave the first approval. A different person gives the second.";return ""}
+function decideJournal(jid,decision,reason){const j=JN[jid];const why=canDecide(j);if(why){toast(why);return false}
+  if(decision==="reject"&&!String(reason||"").trim()){toast("Give a reason for rejecting it.");return false}
+  local.decisions=local.decisions.filter(d=>d.journal_id!==jid);
+  local.decisions.push({page_id:uid(),journal_id:jid,decision,reason:String(reason||"").trim(),lines_hash:j.page_hash||"",status_seen:j.status,
+    run:DATA.run,on:today(),by:local.reviewer});
+  saveLocal();summary();render();toast((decision==="approve"?"Approval":"Rejection")+" of "+jid+" saved in this browser. Export your review to send it.");return true}
+function decisionCard(j){if(!PENDING.has(j.status))return "";const d=decisionOf(j.journal_id);const why=canDecide(j);
+  const need=j.status==="awaiting second approval"?"This journal is above materiality and needs a second approver.":j.status==="draft"?"":"This journal needs a reviewer's approval before it is in the statements.";
+  if(j.status==="draft")return `<div class="card decide"><div>Draft: the preparer completes this year's amounts before it can be approved.</div></div>`;
+  if(d)return `<div class="card decide ${d.decision}"><div><span class="pill ${d.decision==="approve"?"pass":"fail"}">${d.decision==="approve"?"You approved":"You rejected"}</span> on ${esc(d.on)} · not sent yet</div>
+    ${d.reason?`<div>${esc(d.reason)}</div>`:""}${stale(d)?`<div class="pill fail">The journal changed after you decided. Decide again.</div>`:""}
+    <div class="note-s">Export your review to send this to the preparer.</div><div class="row"><button class="mini" data-undecide="${esc(j.journal_id)}">Undo</button></div></div>`;
+  return `<div class="card decide"><div>${need}</div>${why?`<div class="note-s">${esc(why)}</div>`:""}
+    <div class="row"><button class="btn primary" data-approve="${esc(j.journal_id)}" ${why?"disabled":""}>Approve</button><button class="btn quiet" data-reject-open="${esc(j.journal_id)}" ${why?"disabled":""}>Reject</button></div>
+    ${rejectOpen===j.journal_id?`<textarea id="rejtext" placeholder="Why is it rejected?" aria-label="Reason for rejecting"></textarea><div class="row"><button class="btn primary" data-reject-save="${esc(j.journal_id)}">Reject journal</button><button class="btn quiet" data-reject-cancel="1">Cancel</button></div>`:""}</div>`}
+function nLocal(){return local.points.length+local.replies.length+local.clears.length+local.decisions.length}
 function toast(msg){const t=document.createElement("div");t.className="toast";t.textContent=msg;document.body.appendChild(t);setTimeout(()=>t.remove(),3200)}
 function allPoints(){
   const reg=DATA.points.map(p=>({...p,draft:false,replies:[...DATA.replies.filter(r=>r.point_id===p.point_id).sort((a,b)=>a.seq-b.seq),
@@ -121,8 +150,11 @@ function summary(){const c={pass:0,fail:0,pending:0,explained:0};DATA.checks.for
   const all=cmp();const live=allPoints().filter(isLive).length;
   $("#summary").innerHTML=`<span class="pill pass">${c.pass} pass</span><span class="pill fail">${c.fail} fail</span><span class="pill pending">${c.pending} pending</span><span class="pill explained">${c.explained} explained</span>`
    +(all?`<span class="pill chg">${all.moved.length} figures moved, ${all.text.length+["notes_added","notes_removed","notes_renumbered"].reduce((n,k)=>n+((all.structure||{})[k]||[]).length,0)} wording and note changes since ${esc(base)}</span>`:"")
-   +`<span class="pill open">${live} review point${live===1?"":"s"} open</span>`;
-  const n=local.points.length+local.replies.length+local.clears.length;$("#export").textContent=n?`Export review points (${n})`:"Export review points"}
+   +`<span class="pill open">${live} review point${live===1?"":"s"} open</span>`
+   +(()=>{const pj=pendingJournals().filter(j=>j.status!=="draft");const dn=pj.filter(j=>decisionOf(j.journal_id)).length;
+     return pj.length?`<button class="pill pending jbtn" id="jneed" type="button">${pj.length} journal${pj.length===1?"":"s"} need${pj.length===1?"s":""} approval${dn?` · ${dn} decided here`:""}</button>`:""})();
+  const jn=$("#jneed");if(jn)jn.onclick=()=>{jfilter="needs";setTab("journals")};
+  const n=nLocal();$("#export").textContent=n?`Export review (${n})`:"Export review"}
 
 /* ---------- shared pieces ---------- */
 function docCard(id,ver,ref){const fam=DOCS[id];if(!fam)return "";const vs=fam.versions;
@@ -197,7 +229,7 @@ function trace(){
   if(n.t==="sl"){const s=SL[n.id];h+=`<div><h5>Schedule row</h5><div class="big">${fmt(s.amount)}</div><div>${esc(s.description)} · ${esc(s.category)}</div></div><div class="row">${ptBtn("sl",n.id,s.description)}</div><div><h5>Source document</h5>${docCard(s.doc_id,s.version,s.src_ref)}</div>`}
   if(n.t==="jn"){const j=JN[n.id];if(!j)return h+"<p>Journal not in the register.</p>";
     h+=`<div><h5>${esc(j.journal_type.replace("_"," "))} journal</h5><div class="big">${esc(j.journal_id)}</div><div>${esc(j.reason)}</div></div><div class="row">${ptBtn("journal",j.journal_id,j.journal_id+" "+j.reason)}</div>
-    <div class="card"><div>Status <span class="pill ${j.status==="approved"||j.status==="reported"?"pass":"pending"}">${esc(j.status)}</span></div><div>Raised by ${esc(j.raised_by)} on ${esc(j.raised_on)}</div><div>Approved by ${esc(j.approved_by||"-")}${j.second_approver?" and "+esc(j.second_approver):""} ${esc(j.approved_on||"")}</div>${j.journal_type==="correcting"?`<div>Reported to client: ${esc(j.reported_to_client||"not yet")}</div>`:""}</div>
+    <div class="card"><div>Status <span class="pill ${j.status==="approved"||j.status==="reported"?"pass":"pending"}">${esc(j.status)}</span></div><div>Raised by ${esc(j.raised_by)} on ${esc(j.raised_on)}</div><div>Approved by ${esc(j.approved_by||"-")}${j.second_approver?" and "+esc(j.second_approver):""} ${esc(j.approved_on||"")}</div>${j.journal_type==="correcting"?`<div>Reported to client: ${esc(j.reported_to_client||"not yet")}</div>`:""}</div>${decisionCard(j)}
     <div><h5>Lines</h5><table class="t"><tr><th>Entity</th><th>Account</th><th class="n">Debit</th><th class="n">Credit</th></tr>${j.lines.map(l=>`<tr><td>${esc(l.entity)}</td><td>${esc(l.account)} ${esc(l.name||"")}</td><td class="n">${l.amount>0?fmt(l.amount):""}</td><td class="n">${l.amount<0?fmt(-l.amount):""}</td></tr>`).join("")}</table></div>
     ${DOCS[j.evidence]?`<div><h5>Evidence</h5>${docCard(j.evidence,DOCS[j.evidence].current,"")}</div>`:`<div class="card">Evidence: ${esc(j.evidence)}</div>`}`;
     const hits=Object.entries(K).filter(([fid,ls])=>F[fid]&&F[fid].kind==="statement_line"&&ls.some(l=>l.child_kind==="journal"&&(JL[l.child_id]||{}).journal_id===j.journal_id)).map(([fid])=>fid);
@@ -236,10 +268,14 @@ function changes(){const c=cmp();
   return h}
 
 /* ---------- Journals and documents ---------- */
-function journals(){const types=["all","correcting","client_late","presentation","elimination"];
-  const js=journalsIn().filter(j=>jfilter==="all"||j.journal_type===jfilter);
-  return `<div class="filter">${types.map(t=>`<button data-jf="${t}" aria-pressed="${t===jfilter}">${t.replace("_"," ")}</button>`).join("")}</div>
-  <div class="grp">${js.map(j=>drill({t:"jn",id:j.journal_id},j.journal_id+" "+j.reason,fmt(j.total),esc(j.journal_type.replace("_"," "))+" · "+esc(j.status)+(j.approved_by?" · approved by "+esc(j.approved_by):""))).join("")||"<p class='empty'>No journals here.</p>"}</div>`}
+function journals(){const types=["all","needs","correcting","client_late","presentation","elimination"];
+  const js=journalsIn().filter(j=>jfilter==="all"||(jfilter==="needs"?PENDING.has(j.status):j.journal_type===jfilter));
+  const pj=pendingJournals().filter(j=>j.status!=="draft");
+  const intro=pj.length?`<div class="card decide"><div><b>${pj.length} journal${pj.length===1?"":"s"} need${pj.length===1?"s":""} approval.</b> Open a journal to check its lines and evidence, then approve or reject it here. Your decisions stay in this browser until you export your review; the preparer loads the file and the next run includes the approved journals. You can also tell Claude in the chat which journals you approve.</div>
+    ${local.reviewer?`<div class="note-s">Deciding as ${esc(local.reviewer)}.</div>`:`<div class="row"><label for="jname" class="note-s">Your name</label><input type="text" id="jname" placeholder="Reviewer's name"></div>`}</div>`:"";
+  const tag=j=>{const d=decisionOf(j.journal_id);return d?` · <span class="pill ${d.decision==="approve"?"pass":"fail"}">you ${d.decision==="approve"?"approved":"rejected"}</span>`:""};
+  return `${intro}<div class="filter">${types.map(t=>`<button data-jf="${t}" aria-pressed="${t===jfilter}">${t==="needs"?"needs approval":t.replace("_"," ")}</button>`).join("")}</div>
+  <div class="grp">${js.map(j=>drill({t:"jn",id:j.journal_id},j.journal_id+" "+j.reason,fmt(j.total),esc(j.journal_type.replace("_"," "))+" · "+esc(j.status)+(j.approved_by?" · approved by "+esc(j.approved_by):"")+tag(j))).join("")||"<p class='empty'>No journals here.</p>"}</div>`}
 function docsTab(){const ds=docsIn();return `<div class="grp">${ds.map(id=>docCard(id,DOCS[id].current,"")).join("")||"<p class='empty'>No documents here.</p>"}</div>`}
 
 /* ---------- Review points ---------- */
@@ -260,9 +296,9 @@ function pointCard(p){const key=p.point_id||p.page_id;let moved="";
    ${replyTo===key?`<textarea id="replytext" aria-label="Reply"></textarea><div class="row"><button class="btn primary" data-reply-save="${esc(key)}">Save reply</button><button class="btn quiet" data-reply-cancel="1">Cancel</button></div>`:
    `<div class="row">${p.status!=="cleared"&&p.status!=="withdrawn"?`<button class="mini" data-reply="${esc(key)}">Reply</button>`:""}${!p.draft&&(p.status==="open"||p.status==="responded")&&!p.clearing?`<button class="mini" data-clear="${esc(p.point_id)}">Clear</button>`:""}${p.clearing?`<button class="mini" data-unclear="${esc(p.point_id)}">Undo clear</button>`:""}${p.draft?`<button class="mini" data-del="${esc(p.page_id)}">Delete draft</button>`:""}</div>`}</div>`}
 function pointsTab(){const ps=pointsIn().filter(p=>pfilter==="all"||isLive(p));
-  const n=local.points.length+local.replies.length+local.clears.length;
+  const n=nLocal();
   return `<div class="card"><div class="row"><label for="rname" class="note-s">Your name</label><input type="text" id="rname" value="${esc(local.reviewer)}" placeholder="Reviewer's name"></div>
-   <div class="note-s">Points you raise here stay in this browser until you export them. Export, then give the file to the preparer, who loads it with <span class="mono">points import</span>; their answers show here after the next rebuild.</div>
+   <div class="note-s">Points you raise and journals you approve or reject here stay in this browser until you export them. Export, then give the file to the preparer, who loads it with <span class="mono">points import</span>; their answers and the journals' new status show here after the next rebuild.</div>
    <div class="row"><button class="btn" data-pt='${node({kind:"general",id:"",label:"General"})}'>Raise a general point</button><button class="btn primary" data-export="1" ${n?"":"disabled"}>Export ${n} change${n===1?"":"s"}</button></div></div>
    <div class="filter"><button data-pf="live" aria-pressed="${pfilter==="live"}">open</button><button data-pf="all" aria-pressed="${pfilter==="all"}">all</button></div>
    <div class="grp">${ps.map(pointCard).join("")||`<p class="empty">No review points${scope?" here":""}.</p>`}</div>`}
@@ -279,18 +315,20 @@ function savePoint(){const t=($("#pttext")||{}).value||"";const nm=$("#ptname");
   local.points.push({page_id:uid(),anchor_kind:form.kind,anchor_id:form.id,anchor_label:form.label,period:form.period||"",anchor_value:form.value===undefined?"":form.value,
     run:DATA.run,text:t.trim(),raised_on:today(),raised_by:local.reviewer});
   saveLocal();form=null;marks();summary();render();toast("Saved in this browser. Export review points to send it.")}
-async function exportPoints(){const n=local.points.length+local.replies.length+local.clears.length;if(!n){toast("Nothing new to export.");return}
+async function exportPoints(){const n=nLocal();if(!n){toast("Nothing new to export.");return}
+  const st=local.decisions.filter(stale);if(st.length){toast(st.map(d=>d.journal_id).join(", ")+" changed after you decided. Decide again before exporting.");setTab("journals");return}
   if(!local.reviewer){toast("Add your name on the Points tab first.");setTab("points");return}
   const by=local.reviewer;
-  const out={format:"fs-review-points",version:1,engagement:DATA.client,engagement_key:DATA.key,run:DATA.run,exported_on:new Date().toISOString(),reviewer:by,
-    points:local.points.map(p=>({...p,raised_by:p.raised_by||by})),replies:local.replies.map(r=>({...r,by:r.by||by})),clears:local.clears.map(c=>({...c,by:c.by||by}))};
-  const name=`review_points_${DATA.client.replace(/[^A-Za-z0-9]+/g,"_")}_${new Date().toISOString().slice(0,16).replace(/[-:T]/g,"")}.json`;
+  const out={format:"fs-review-points",version:2,engagement:DATA.client,engagement_key:DATA.key,run:DATA.run,exported_on:new Date().toISOString(),reviewer:by,
+    points:local.points.map(p=>({...p,raised_by:p.raised_by||by})),replies:local.replies.map(r=>({...r,by:r.by||by})),clears:local.clears.map(c=>({...c,by:c.by||by})),
+    journals:local.decisions.map(d=>({...d,by:d.by||by}))};
+  const name=`review_${DATA.client.replace(/[^A-Za-z0-9]+/g,"_")}_${new Date().toISOString().slice(0,16).replace(/[-:T]/g,"")}.json`;
   const text=JSON.stringify(out,null,1);
   try{if(window.showSaveFilePicker){const h=await showSaveFilePicker({suggestedName:name,types:[{description:"Review points",accept:{"application/json":[".json"]}}]});
-      const w=await h.createWritable();await w.write(text);await w.close();toast("Saved "+h.name+". Give it to the preparer to load with points import.");return}}
+      const w=await h.createWritable();await w.write(text);await w.close();toast("Saved "+h.name+". Give it to the preparer (or upload it to Claude) to load with points import.");return}}
   catch(e){if(e&&e.name==="AbortError")return}
   const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([text],{type:"application/json"}));a.download=name;document.body.appendChild(a);a.click();
-  setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500);toast("Downloaded "+name+". Give it to the preparer to load with points import.")}
+  setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500);toast("Downloaded "+name+". Give it to the preparer (or upload it to Claude) to load with points import.")}
 $("#export").onclick=exportPoints;
 
 /* ---------- render ---------- */
@@ -330,6 +368,12 @@ function render(){const p=$("#pane");
   p.querySelectorAll("[data-clear]").forEach(b=>b.onclick=()=>{if(!local.reviewer){toast("Add your name on the Points tab first.");return}
     local.clears.push({point_id:b.dataset.clear,on:today(),by:local.reviewer});saveLocal();summary();marks();render()});
   p.querySelectorAll("[data-unclear]").forEach(b=>b.onclick=()=>{local.clears=local.clears.filter(c=>c.point_id!==b.dataset.unclear);saveLocal();summary();render()});
+  p.querySelectorAll("[data-approve]").forEach(b=>b.onclick=()=>decideJournal(b.dataset.approve,"approve",""));
+  p.querySelectorAll("[data-reject-open]").forEach(b=>b.onclick=()=>{rejectOpen=b.dataset.rejectOpen;render();const t=$("#rejtext");if(t)t.focus()});
+  p.querySelectorAll("[data-reject-cancel]").forEach(b=>b.onclick=()=>{rejectOpen=null;render()});
+  p.querySelectorAll("[data-reject-save]").forEach(b=>b.onclick=()=>{if(decideJournal(b.dataset.rejectSave,"reject",($("#rejtext")||{}).value||""))rejectOpen=null;render()});
+  p.querySelectorAll("[data-undecide]").forEach(b=>b.onclick=()=>{local.decisions=local.decisions.filter(d=>d.journal_id!==b.dataset.undecide);saveLocal();summary();render()});
+  const jnm=$("#jname");if(jnm)jnm.onchange=()=>{local.reviewer=jnm.value.trim();saveLocal();summary();render()};
   p.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{local.points=local.points.filter(x=>x.page_id!==b.dataset.del);local.replies=local.replies.filter(r=>r.point!==b.dataset.del);saveLocal();marks();summary();render()});
   if(tab==="changes"&&focusBlock){const c=p.querySelector(`[data-blk="${CSS.escape(focusBlock)}"]`);if(c)c.scrollIntoView({block:"center"});focusBlock=null}
 }

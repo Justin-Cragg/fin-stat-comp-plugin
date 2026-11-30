@@ -1,13 +1,15 @@
 """Review points: questions and errors a reviewer raises on the review page.
 
 The review page is a plain file, so it can't write to the records. The reviewer raises points on figures,
-notes, wording, checks, journals and documents in the page, then exports them to a file; ``points import``
-loads that file into ``review_points`` and ``review_point_replies``. The preparer (or the agent) answers
+notes, wording, checks, journals and documents in the page, approves or rejects journals there, then exports
+it all to one file; ``points import`` loads that file into ``review_points`` and ``review_point_replies`` and
+applies the journal decisions through the same rules as ``journal approve`` and ``journal reject``. The preparer (or the agent) answers
 each point with ``points respond``; only a named person can clear a point, and a statement or note can't
 be signed off while a point on it is still open.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -79,6 +81,8 @@ def import_file(eng: Engagement, path: str, who: str) -> dict:
     so importing the same file twice changes nothing. Replies can answer a point already in the register
     (by ``RP`` number) or one raised in the same file. A reply from the reviewer on a point that was
     answered opens it again. Clears in the file are applied as the reviewer's own.
+    Journal approvals and rejections in the file (``journals``) are applied as the reviewer's own, through
+    the usual journal rules; see ``_journal_decisions``.
 
     Args:
         eng: The engagement.
@@ -86,8 +90,8 @@ def import_file(eng: Engagement, path: str, who: str) -> dict:
         who: Who ran the import (logged).
 
     Returns:
-        dict: ``added`` (new point ids), ``replies``, ``cleared``, ``skipped`` (already imported) and
-        ``problems``.
+        dict: ``added`` (new point ids), ``replies``, ``cleared``, ``approved`` and ``rejected`` (journals),
+        ``skipped`` (already imported) and ``problems``.
 
     Raises:
         SystemExit: If the file isn't a review points export, or a point is raised by no named person.
@@ -177,8 +181,69 @@ def import_file(eng: Engagement, path: str, who: str) -> dict:
         cleared.append(target)
     eng.write("review_points", pts)
     eng.write("review_point_replies", reps)
-    eng.log(who, "points import", f"{Path(path).name}: {len(added)} new, {len(replies)} replies, {len(cleared)} cleared")
-    return {"added": added, "replies": replies, "cleared": cleared, "skipped": skipped, "problems": problems}
+    approved, rejected = _journal_decisions(eng, data, problems)
+    digest = hashlib.sha256(Path(path).read_bytes()).hexdigest()[:16]
+    eng.log(who, "points import", f"{Path(path).name} (sha256 {digest}): {len(added)} new, {len(replies)} replies, "
+            f"{len(cleared)} cleared, {len(approved)} journal approvals, {len(rejected)} rejections")
+    return {"added": added, "replies": replies, "cleared": cleared, "approved": approved, "rejected": rejected,
+            "skipped": skipped, "problems": problems}
+
+
+def _journal_decisions(eng: Engagement, data: dict, problems: list[str]) -> tuple[list[str], list[str]]:
+    """Apply the journal approvals and rejections a reviewer made on the review page.
+
+    Each decision goes through the same rules as ``journal approve`` and ``journal reject``: a named person, not
+    the person who raised it, a different second approver above materiality, no draft journals. A decision is
+    refused when the journal's lines have changed since the page the reviewer decided on was built (the page
+    records a hash of the lines), so an approval can't carry over to lines the reviewer never saw. A refused
+    decision is listed in ``problems`` and the rest still apply. A decision already applied is skipped, so
+    importing the same file twice changes nothing.
+
+    Args:
+        eng: The engagement.
+        data: The parsed export file.
+        problems: List to add refused decisions to.
+
+    Returns:
+        tuple[list[str], list[str]]: Journals approved (with their new status) and journals rejected.
+    """
+    from . import journals as J
+    approved, rejected = [], []
+    for d in data.get("journals") or []:
+        jid = str(d.get("journal_id") or "")
+        kind = str(d.get("decision") or "")
+        by = str(d.get("by") or data.get("reviewer") or "")
+        row = next((r for r in eng.read("adjustments") if r["journal_id"] == jid), None)
+        if not row:
+            problems.append(f"{jid or '(no id)'}: no such journal")
+            continue
+        if kind not in ("approve", "reject"):
+            problems.append(f"{jid}: unknown decision '{kind}'")
+            continue
+        if not is_person(by):
+            raise SystemExit(f"The decision on {jid} has no reviewer's name ('{by}'). Journals are approved by a named "
+                             "person: set your name on the review page and export again.")
+        st = row["status"]
+        if kind == "approve" and (st in ("approved", "reported") or (st == "awaiting second approval"
+                                                                      and J.norm_name(row["approved_by"]) == J.norm_name(by))):
+            continue    # already applied
+        if kind == "reject" and st == "rejected":
+            continue
+        if d.get("lines_hash") != J.lines_hash(eng, jid):
+            problems.append(f"{jid}: its lines changed after {by} decided on the review page, so the "
+                            f"{'approval' if kind == 'approve' else 'rejection'} wasn't applied. Rebuild the page "
+                            "and decide again.")
+            continue
+        try:
+            if kind == "approve":
+                r = J.approve(eng, jid, by)
+                approved.append(f"{jid} {r['status']}")
+            else:
+                J.reject(eng, jid, by, str(d.get("reason") or ""))
+                rejected.append(jid)
+        except SystemExit as ex:
+            problems.append(f"{jid}: {ex}")
+    return approved, rejected
 
 
 def _get(rows: list[dict], pid: str) -> dict:

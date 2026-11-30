@@ -98,3 +98,8 @@ table.t td.n,table.t th.n{text-align:right;font-family:var(--f-num);white-space:
 .thread{display:flex;flex-direction:column;gap:4px;border-left:2px solid var(--line);padding-left:8px;margin-top:2px}
 .thread .who{font-size:.74rem;color:var(--muted)}
 .toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:var(--fg);color:var(--surface);padding:8px 14px;border-radius:8px;font-size:.84rem;z-index:5;max-width:calc(100vw - 32px)}
+.card.decide{border-color:var(--warn);background:var(--warn-soft)}
+.card.decide.approve{border-color:var(--accent);background:var(--accent-soft)}
+.card.decide.reject{border-color:var(--bad);background:var(--bad-soft)}
+.pill.jbtn{border:0;font:inherit;font-size:.75rem;font-weight:600;cursor:pointer}
+.pill.jbtn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}

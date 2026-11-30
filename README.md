@@ -13,13 +13,13 @@ Agent skills for financial statement compilations. They cover:
 | Folder | What it is |
 |---|---|
 | `skills/` | The 16 skills, one per job. Each `SKILL.md` tells the agent what to do and which commands to run. |
-| `engine/` | The Python engine the skills call (`engine/comp.py`). Needs Python 3.10+ and `openpyxl`. |
+| `engine/` | The Python engine the skills call (`engine/comp.py`). Needs Python 3.10+, `openpyxl` and (for the Word export) `python-docx`. |
 | `templates/special-purpose/` | The firm base template: statement layout (`structure.json`), house style (`style.css`), cover, policies and report blocks, and note wording. |
 | `catalogue/` | The firm disclosure catalogue (`disclosures.csv`), account mapping rules, word list and style guide. |
 | `reference/engine.md` | The shared reference every skill reads: folder layout, record tables, rules. |
 | `reference/architecture.md` | How the engine modules fit together: dependency map, command-to-function table, who writes each table, and step-by-step scenario flows (for people reading the code). |
 | `examples/synthetic/` | A made-up two-company group and a script that runs a whole engagement end to end. |
-| `tests/` | End-to-end tests on the synthetic engagement, red-team regressions, the approval guard and the 0.3.0 features. |
+| `tests/` | End-to-end tests on the synthetic engagement, red-team regressions, the approval guard and each release's features. |
 
 ## The skills
 
@@ -41,7 +41,7 @@ Agent skills for financial statement compilations. They cover:
 | 13 | change-impact | What moved between versions, and why |
 | 14 | compilation-run | Build, check, save a version, produce the review page |
 | 15 | proofing | Spelling, grammar, house style, leftovers, wording against numbers |
-| 16 | review-points | Load the reviewer's points from the review page, answer them, keep sign-off waiting until they're cleared |
+| 16 | review-points | Load the reviewer's export from the review page (points and journal approvals), answer the points, keep sign-off waiting until they're cleared |
 
 ## Install
 
@@ -53,9 +53,9 @@ claude --plugin-dir /path/to/compilation-skills
 
 To share it with the team, put this folder in a GitHub repository and add it as a plugin marketplace. Each person can then install it with `/plugin`.
 
-Install the one Python dependency once: `pip install openpyxl`.
+Install the Python dependencies once: `pip install openpyxl python-docx` (python-docx is only needed for the Word export).
 
-**claude.ai chat or Cowork**: zip this folder and add it as a plugin in claude.ai. Code execution must be on, because the skills run the engine in the chat's sandbox. Give the chat one engagement's files (attach them, or connect a folder that holds only that engagement). The skills make the engagement folder in the sandbox's outputs folder and zip it at the end of each session so it can be downloaded or carried into a later chat. Plugin hooks don't run in a chat, so the approval guard below doesn't either: the person must approve journals in their own words.
+**claude.ai chat or Cowork**: zip this folder and add it as a plugin in claude.ai. Code execution must be on, because the skills run the engine in the chat's sandbox. Give the chat one engagement's files (attach them, or connect a folder that holds only that engagement). The skills make the engagement folder in the sandbox's outputs folder and zip it at the end of each session so it can be downloaded or carried into a later chat. Plugin hooks don't run in a chat, so the approval guard below doesn't either: the person approves journals on the review page (and uploads the export) or in their own words.
 
 ## Try it
 
@@ -87,9 +87,18 @@ The skills pick the right steps. Agents propose; people approve journals and sig
 
 ## The approval guard
 
-The plugin ships a Claude Code hook (`hooks/hooks.json`, `hooks/approval_guard.py`). Before Claude runs a command that approves or rejects a journal, signs off a section, explains a check, loads, clears or withdraws review points, or edits the engagement records by hand, Claude Code shows a permission prompt with the name the decision will be recorded under. Accept it only if it's your decision, or the named reviewer told you to. In an unattended run there's no one to accept, so the step is refused.
+The plugin ships a Claude Code hook (`hooks/hooks.json`, `hooks/guard.sh`, `hooks/approval_guard.py`). Before Claude runs a command that approves or rejects a journal, signs off a section, explains a check, loads, clears or withdraws review points (or loads journal decisions from the review page), edits the engagement records by hand, or writes a review page export itself, Claude Code shows a permission prompt with the name the decision will be recorded under. Accept it only if it's your decision, or the named reviewer told you to. In an unattended run there's no one to accept, so the step is refused.
 
 Why: the engine can't tell who runs it, so without the guard an agent, or text hidden in a client document, could record "Sam Reviewer" approving a journal. The guard runs outside the model, so the model can't talk its way past it. It guards Claude's tools only; someone with their own terminal can still run the engine directly. Don't run the plugin with permission prompts switched off (bypass mode), as that has not been tested with the guard.
+
+## What's new in 0.4.1
+
+From colleague feedback on 0.4.0.
+
+- **Approve journals on the review page.** Each journal waiting for approval has Approve and Reject buttons, the Journals tab has a "needs approval" filter and a banner, and the header shows how many journals need approval. Decisions sit in the reviewer's browser with their review points until they press **Export review**; `points import` applies them through the usual rules (named person, not the raiser, a different second approver above materiality). The page records a hash of each journal's lines, so a journal changed after the reviewer decided is not approved. Old review points files still load. `run` now says in `next_steps` when journals are waiting, and both ways to approve them.
+- **Workpaper.** Every run writes `04_outputs/v<n>/workpaper_v<n>.xlsx` and `workpaper.xlsx` at the engagement root: Cover (ties as live Excel formulas: TB nets to nil, every journal balances, every account mapped, lead schedules agree to the statements, balance sheet balances, consolidation agrees), TB per entity and account (client TB, approved journals, rate, translated, eliminations, final, proposed journals in their own column), Journals, Consolidation (each entity, eliminations, group), Lead (each profit or loss and balance sheet line worked out from the TB, totals as formulas, against the engine's figure) and Checks. Output only: the sheets are protected.
+- **Word export.** `export "<folder>" --docx [--version v<n>]` writes the saved version's statements as a Word document by code, then reads it back and refuses to keep it unless it holds exactly the version's numbers. Footer and document properties carry the version and a hash of its statements. A firm template at `05_template/word_template.docx` sets styles, margins and headers. The skills no longer convert the statements with a general Word or PDF skill.
+- **Approval guard.** The hook runs through `hooks/guard.sh`, which finds Python as `python3`, `python` or `py -3` (the Windows Store `python3` stub is skipped). Before, a missing `python3`, common on Windows, made the guard fail silently and let approvals through. With no Python at all it now asks before anything that looks like an engine decision or a records edit. It also asks before an agent writes a review page export itself.
 
 ## What's new in 0.4.0
 

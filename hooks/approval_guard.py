@@ -25,7 +25,13 @@ ENGINE = re.compile(r"comp\.py|compkit|\$\{?COMP\b")
 DECISIONS = {"approve": "approve a journal", "reject": "reject a journal", "signoff": "sign off a section",
              "explain": "record a reviewer's explanation for a check",
              "points clear": "clear a review point", "points withdraw": "withdraw a review point",
-             "points import": "load review points from a review page export, recorded as raised by the reviewer named in the file"}
+             "points import": "load a review page export (review points, and any journal approvals or rejections in it), "
+                              "recorded as made by the reviewer named in the file"}
+# a review page export holds the reviewer's decisions, so only the reviewer's page writes one
+EXPORT_FORMAT = re.compile(r"fs-review-points")
+FORGED = ("This writes a review page export file (review points or journal approvals). Only the reviewer's review page "
+          "makes these; an agent writing one would be recording decisions in the reviewer's name. Deny it unless you "
+          "asked for exactly this.")
 # Python calls straight into the engine's decision functions, bypassing the command line
 DIRECT = re.compile(r"\b(approve|reject|cmd_signoff|cmd_explain|cmd_points|import_file)\s*\(")
 RECORDS = re.compile(r"0[123]_(records|received|versions)|(adjustments|adjustment_lines|explanations|signoffs|mapping|"
@@ -174,6 +180,8 @@ def decide(tool: str, inp: dict) -> tuple[str, str] | None:
         if (ENGINE.search(cmd) or RECORDS.search(cmd)) and OBFUSCATED.search(cmd):
             return "ask", ("This command hides what it runs (encoded or evaluated code) and touches the compilation "
                            "engine or records. Deny it unless you know exactly why it's needed.")
+        if EXPORT_FORMAT.search(cmd) and not ENGINE.search(cmd):
+            return "ask", FORGED
         hand_edit = ("This changes the engagement records directly instead of through the engine, so the change "
                      "isn't logged or checked (02_records, 01_received, 03_versions or the PY figures). "
                      "Accept only if you asked for this edit.")
@@ -190,6 +198,8 @@ def decide(tool: str, inp: dict) -> tuple[str, str] | None:
         return None
     if tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
         path = inp.get("file_path") or inp.get("notebook_path") or ""
+        if EXPORT_FORMAT.search(" ".join(str(inp.get(k) or "") for k in ("content", "new_string", "new_source"))):
+            return "ask", FORGED
         if re.search(r"[/\\]0[13]_(received|versions)[/\\]", path):
             return "ask", ("This would change a client original (01_received) or a saved version (03_versions), which "
                            "are never edited. Deny unless you are deliberately correcting the folder.")

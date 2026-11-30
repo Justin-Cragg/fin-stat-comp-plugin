@@ -16,6 +16,7 @@ import re
 from pathlib import Path
 
 from .store import Engagement, num
+from .journals import lines_hash
 
 ASSETS = Path(__file__).resolve().parent / "review_page"
 LINEAGE_KINDS = ("figure", "figure_neg", "note", "note_tie")
@@ -264,7 +265,7 @@ def payload(eng: Engagement, start: str | None = None) -> tuple[dict, str]:
     journals, journal_figs, jl = {}, {}, {}
     for j in adj:
         ls = [l for l in al if l["journal_id"] == j["journal_id"]]
-        journals[j["journal_id"]] = {**j, "total": num(j["total"]),
+        journals[j["journal_id"]] = {**j, "total": num(j["total"]), "page_hash": lines_hash(eng, j["journal_id"]),
                                      "lines": [{"entity": l["entity"], "account": l["account"], "amount": num(l["amount"]),
                                                 "name": names.get((l["entity"], l["account"]), "")} for l in ls]}
         hit = []

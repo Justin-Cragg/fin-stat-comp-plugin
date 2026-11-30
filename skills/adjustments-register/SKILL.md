@@ -31,6 +31,10 @@ Journals are applied to the firm's adjusted TB (client TB plus approved journals
 - A `draft` journal (rolled forward without this year's amounts) can't be approved until it is amended.
 
 ## Approve or reject (people only)
+The reviewer can do this in two ways. Tell the person both whenever journals are waiting:
+- **On the review page.** The Journals tab lists what needs approval; the reviewer opens each journal, presses Approve or Reject, then **Export review** and gives you the file. Load it with `points import` (review-points skill). This is the easiest way when they are already reviewing on the page.
+- **In their own words**, in this conversation, naming each journal. Then run the commands below under their name.
+
 - `COMP --who "<reviewer name>" journal "<folder>" approve --id AJE-02`. Only run this when a named person has told you they approve that journal. The engine refuses agent names, and refuses the person who raised it.
 - Journals above materiality need a second, different approver who also isn't the person who raised it. The status shows "awaiting second approval" until then. Names are compared ignoring case and spacing.
 - Approval locks the journal's lines. If anyone edits them afterwards, the run leaves the journal out and fails `journal.changed`. Reject it and raise it again.

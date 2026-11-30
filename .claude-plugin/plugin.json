@@ -1,7 +1,7 @@
 {
   "name": "compilation-skills",
-  "version": "0.4.0",
-  "description": "Skills for financial statement compilations: client requests, document intake and versioning, TB cleanse, schedule reconciliations, PY roll, year-end adjustments and income tax, journals, consolidation with foreign subsidiaries and NCI, statements, cash flow, notes, tie-out, proofing, change reports, and one review page where every number traces to its source, the panels follow the selection, any version can be compared (figures and wording) and the reviewer raises review points.",
+  "version": "0.4.1",
+  "description": "Skills for financial statement compilations: client requests, document intake and versioning, TB cleanse, schedule reconciliations, PY roll, year-end adjustments and income tax, journals, consolidation with foreign subsidiaries and NCI, statements, cash flow, notes, tie-out, proofing, change reports, and one review page where every number traces to its source, the panels follow the selection, any version can be compared (figures and wording), the reviewer raises review points and approves journals there, plus a protected Excel workpaper and a checked Word export of the statements.",
   "author": {
     "name": "Justin"
   }

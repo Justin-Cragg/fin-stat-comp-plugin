@@ -27,17 +27,17 @@ python3 <plugin root>/engine/comp.py --who "<name>" <command> "<engagement folde
 - `<plugin root>` is two folders above the skill's own folder (the folder holding `engine/`, `templates/`, `catalogue/`).
 - `--who` is the person doing the step, or `agent:<skill name>` when you act on your own. Use the person's real name when they asked for the step.
 - Every command prints JSON. Read it, then explain the result to the person in plain words. Never paste raw JSON at them.
-- Needs Python 3.10+ and `openpyxl` (`pip install openpyxl` if missing). Nothing else.
+- Needs Python 3.10+ and `openpyxl` (`pip install openpyxl` if missing), and `python-docx` for the Word export (`pip install python-docx`). Nothing else.
 - If you don't know where the plugin root is, find it: `find / -name comp.py -path "*engine*" 2>/dev/null | head`.
 
 ## Running in a claude.ai chat (or Cowork)
 
 The plugin also works in a chat, where most people will use it. What's different:
-- **Where the engine runs.** The plugin's files are in the chat's own sandbox, so run `COMP` there (your normal shell or code tool), not on the person's computer. Check `python3 -c "import openpyxl"` once and `pip install openpyxl` if it's missing.
+- **Where the engine runs.** The plugin's files are in the chat's own sandbox, so run `COMP` there (your normal shell or code tool), not on the person's computer. Check `python3 -c "import openpyxl, docx"` once and `pip install openpyxl python-docx` if either is missing.
 - **Where the client files are.** Files the person attaches to the chat are in the upload folder (usually `/mnt/user-data/uploads/`). If they connected a folder on their computer instead, copy each file you need into the sandbox first (one engagement only), then `intake` it from there. `intake` keeps its own copy of the original, so the person's files are never changed.
 - **Where the engagement folder lives.** Make it in the sandbox's outputs folder (usually `/mnt/user-data/outputs/<Client> FY<year>/`) so the person can download it. A chat sandbox can be reset between sessions, so at the end of each working session zip the engagement folder into outputs (and copy it to the person's connected folder if they gave you one), and tell them. At the start of a later session, unzip it back before anything else, then `COMP status`.
-- **What to hand over.** `04_outputs/v#/statements.html` (the draft), `review.html` at the engagement root (the review page), the journal report and the query list. Share these files; don't rewrite the statements as your own Word or Excel document. If the person wants Word or PDF, convert the engine's `statements.html` and say it was converted.
-- **No hook.** Plugin hooks don't run in a chat, so nothing will stop you before an approve, reject, sign-off or explain command. Rule 7 below still applies: only run them when the person has said, in this chat, that they approve, and under their own name.
+- **What to hand over.** `04_outputs/v#/statements.html` (the draft), `review.html` at the engagement root (the review page), `workpaper.xlsx` (the workpaper), the journal report and the query list. Share these files; don't rewrite the statements as your own Word or Excel document. For Word use `COMP export "<folder>" --docx` (the engine's own export, numbers checked); for PDF the person prints `statements.html` or the Word file.
+- **No hook.** Plugin hooks don't run in a chat, so nothing will stop you before an approve, reject, sign-off or explain command. Rule 7 below still applies: only run them when the person has said, in this chat, that they approve, and under their own name, or when they upload the export from their review page (`points import`). Never write a review page export yourself.
 - **Only the engagement you were asked about.** If a folder holds several engagements, work on the one named. Don't read other engagements' files, or any file that looks like an answer key, marking guide or expected results; tell the person if you find one.
 
 ## The engagement folder

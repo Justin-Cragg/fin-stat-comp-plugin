@@ -5,6 +5,7 @@ import argparse
 import csv
 import html as _html
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -744,6 +745,10 @@ def cmd_run(a):
     (od / "proof_text.txt").write_text(text, encoding="utf-8")
     if dmd:
         (od / "rdr_checklist.md").write_text(dmd, encoding="utf-8")
+    from .workpaper import write_workpaper
+    wp = write_workpaper(e, run, res, checks, od / f"workpaper_{run.split('_')[0]}.xlsx")
+    import shutil as _sh
+    _sh.copy2(wp, e.path("workpaper.xlsx"))
     page = build_root_page(e, a.start)
     e.log(a.who, "run", f"{run}: {len(res['figures'])} figures, {len(checks)} checks")
     summ = {}
@@ -762,6 +767,11 @@ def cmd_run(a):
     if liq:
         nxt.append(f"{len(liq)} debtor(s) in liquidation not written off: run `bad-debts` and raise the write-off "
                    "journal (with GST bad debt relief) or record why a recovery is expected.")
+    waiting = [j["journal_id"] for j in J.pending(e) if j["status"] != "draft"]
+    if waiting:
+        nxt.append(f"{len(waiting)} journal(s) wait for a reviewer ({', '.join(waiting)}): the reviewer approves or rejects "
+                   "them on the review page's Journals tab and exports the review (load it with `points import`), "
+                   "or tells you in their own words. Tell the person both ways.")
     drafts = [j["journal_id"] for j in J.pending(e) if j["status"] == "draft"]
     if drafts:
         nxt.append(f"Draft journals need this year's amounts: amend or withdraw {', '.join(drafts)}.")
@@ -772,6 +782,7 @@ def cmd_run(a):
          "pending": [f"{c['area']}: {c['description']} ({c['detail']})" for c in checks if c["status"] == "pending"],
          "moved": len(changes["moved"]) if changes else 0, "signoffs_cleared": cleared,
          "review_page": str(page), "statements": str(od / "statements.html"),
+         "workpaper": str(e.path("workpaper.xlsx")),
          "change_report": str(e.path("04_outputs", f"change_report_{prev.split('_')[0]}_to_{run.split('_')[0]}.md")) if prev else None})
 
 
@@ -976,6 +987,37 @@ def cmd_points(a):
          "open_points": [f"{p['point_id']} ({p['status']})" for p in P.live(e)]})
 
 
+def cmd_export(a):
+    """``export``: write a saved version's statements as a Word document.
+
+    The file is made by code from the version's frozen statements and read back to check it holds the same
+    numbers. Wording changes are made in the engagement (template or note wording) and a new run, never in
+    the Word file.
+
+    Args:
+        a: Parsed arguments: ``--docx`` and ``--version`` (``v4``; the latest run if not given).
+
+    Raises:
+        SystemExit: If there are no runs, or the version isn't found.
+    """
+    from .export import to_docx
+    e = eng_of(a)
+    runs = e.runs()
+    if not runs:
+        raise SystemExit("No runs yet. Run the compilation first.")
+    run = runs[-1]
+    if a.version:
+        run = next((r for r in runs if r == a.version or r.split("_")[0] == a.version), None)
+        if not run:
+            raise SystemExit(f"No version {a.version}. Versions: {', '.join(r.split('_')[0] for r in runs)}")
+    tag = run.split("_")[0]
+    name = re.sub(r"\W+", "_", e.profile()["client"]).strip("_")
+    res = to_docx(e, run, e.path("04_outputs", tag, f"{name}_financial_statements_{tag}.docx"), a.who)
+    res["note"] = ("Made from the saved version, numbers checked. Make wording changes in the engagement and run "
+                   "again, then export the new version; edits made only in Word aren't in the records.")
+    out(res)
+
+
 def cmd_compare(a):
     """``compare``: print the change report between two runs.
 
@@ -1081,6 +1123,9 @@ def main(argv=None):
     s = sp("signoff", cmd_signoff, "Sign off a statement or note"); s.add_argument("section")
     s = sp("review", cmd_review, "Rebuild the review page at the engagement root (no new version)")
     s.add_argument("--start", help="Figure the review page opens on")
+    s = sp("export", cmd_export, "Write a saved version's statements as a Word document")
+    s.add_argument("--docx", action="store_true", help="Word document (the only format for now)")
+    s.add_argument("--version", help="Version to export, such as v4 (default: the latest run)")
     s = sp("points", cmd_points, "Review points: import from the review page, list, respond, clear, withdraw")
     s.add_argument("action", choices=["import", "list", "respond", "clear", "withdraw"])
     s.add_argument("--file", help="The file exported from the review page (import)")

@@ -27,7 +27,9 @@ The code sits in five layers. A module only uses modules in the layers below it,
 | | `proof.py` | 144 | Scripted proofing of the rendered document: NZ spelling, leftover placeholders and dates, working labels and so on. |
 | | `review.py` | 370 | Builds the one review page (`review.html` at the engagement root) from the records and each version's frozen statements: every number clickable down to its source, panels narrowed to the selected figure or note (`scope_index`), note tie-outs (`note_ties`), comparison with every earlier version. The page itself is `review_page/` (HTML, CSS, JS), inlined at build time. |
 | | `textdiff.py` | 345 | Cuts the rendered statements into wording blocks and compares two versions: wording added, removed or changed (word by word), notes added, removed or renumbered, statement lines and note references. |
-| | `points.py` | 300 | The review points register: import from the page's export, respond, clear, withdraw, the section a point belongs to, and the `review.points` check. |
+| | `points.py` | 350 | The review points register: import from the page's export (and the journal approvals and rejections in it, applied through `journals.approve`/`reject` after checking each journal's lines hash), respond, clear, withdraw, the section a point belongs to, and the `review.points` check. |
+| | `workpaper.py` | 330 | The Excel workpaper `run` writes (`write_workpaper`): TB, journals, consolidation, lead schedules and checks, with the ties as formulas. Output only. |
+| | `export.py` | 330 | `export --docx`: the saved version's `doc.html` as a Word document, read back and checked number for number (`to_docx`). |
 | | `versions.py` | 335 | Freezes each run, checks frozen runs haven't been touched, writes change reports between runs, and fingerprints sections for sign-off. |
 | Registers | `intake.py` | 704 | Logs documents: stores the original, reads TBs and schedules into lines, versions and diffs them. |
 | | `journals.py` | 358 | The adjustments register: propose, approve (with the materiality and two-person rules), reject, roll forward, client report. |

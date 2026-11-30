@@ -55,7 +55,7 @@ To share it with the team, put this folder in a GitHub repository and add it as 
 
 Install the Python dependencies once: `pip install openpyxl python-docx` (python-docx is only needed for the Word export).
 
-**claude.ai chat or Cowork**: zip this folder and add it as a plugin in claude.ai. Code execution must be on, because the skills run the engine in the chat's sandbox. Give the chat one engagement's files (attach them, or connect a folder that holds only that engagement). The skills make the engagement folder in the sandbox's outputs folder and zip it at the end of each session so it can be downloaded or carried into a later chat. Plugin hooks don't run in a chat, so the approval guard below doesn't either: the person approves journals on the review page (and uploads the export) or in their own words.
+**claude.ai chat or Cowork**: zip the contents of this folder and add it as a plugin in claude.ai. `.claude-plugin/` must sit at the top level of the zip, so don't zip the folder itself. From the repo, `git -c core.autocrlf=false archive --format=zip -o ../compilation-skills.zip HEAD` does this (committed files only, without `.git`). The plugin description in `plugin.json` must be 500 characters or fewer. Code execution must be on, because the skills run the engine in the chat's sandbox. Give the chat one engagement's files (attach them, or connect a folder that holds only that engagement). The skills make the engagement folder in the sandbox's outputs folder and zip it at the end of each session so it can be downloaded or carried into a later chat. Plugin hooks don't run in a chat, so the approval guard below doesn't either: the person approves journals on the review page (and uploads the export) or in their own words.
 
 ## Try it
 
